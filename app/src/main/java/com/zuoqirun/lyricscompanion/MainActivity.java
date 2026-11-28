@@ -710,7 +710,9 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
             MusicStateStore.reloadLyrics(this);
         });
         lyricCard.addView(stuckFallback);
-        MaterialSwitch compositeIdentity = toggle("从歌手栏综合识别歌名（蓝牙/未知通道）");
+        MaterialSwitch compositeIdentity = toggle("从歌手栏综合识别歌名（蓝牙/未知通道）",
+                "歌名栏被播放器写成歌词、歌手栏写成「歌名 - 歌手」时才需要；元数据本来就规范的播放器"
+                        + "勾选后可能改写歌名，导致本地 .lrc 匹配不到，也会把歌名当成实时歌词显示");
         compositeIdentity.setChecked(AppPreferences.compositeIdentityFromArtist(this));
         compositeIdentity.setOnCheckedChangeListener((button, checked) -> {
             AppPreferences.get(this).edit()

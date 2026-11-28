@@ -1699,9 +1699,10 @@ final class LyricsPanelView extends View {
                 float top = baseline - size - (reserved - size) * ClassicLayoutMath.ASCENT_RATIO;
                 if (offset < 0) {
                     drawWrappedTextDissolving(canvas, text, pad, top, size, color,
-                            usableWidth, Typeface.NORMAL, 3, lineId);
+                            usableWidth, Typeface.NORMAL, 3, lineId, lyricAlign);
                 } else {
-                    drawWrappedText(canvas, text, pad, top, size, color, usableWidth, Typeface.NORMAL, 3);
+                    drawWrappedText(canvas, text, pad, top, size, color, usableWidth,
+                            Typeface.NORMAL, 3, lyricAlign);
                 }
             } else if (offset < 0) {
                 drawAlignedDissolving(canvas, text, pad, usableWidth, baseline, size, color,
@@ -3785,10 +3786,11 @@ final class LyricsPanelView extends View {
 
     private float drawWrappedTextDissolving(Canvas canvas, String value, float x, float top,
                                             float size, int color, float maxWidth, int style,
-                                            int maxLines, long lineId) {
+                                            int maxLines, long lineId, Paint.Align align) {
         if (value == null || value.isEmpty()) return 0f;
         if (!previousLyricDissolve.affects(lineId)) {
-            return drawWrappedText(canvas, value, x, top, size, color, maxWidth, style, maxLines);
+            return drawWrappedText(canvas, value, x, top, size, color, maxWidth, style, maxLines,
+                    align);
         }
         android.graphics.MaskFilter maskFilter = paint.getMaskFilter();
         setTextPaintForValue(size, style, value);
@@ -3804,7 +3806,9 @@ final class LyricsPanelView extends View {
         float lineHeight = size * 1.22f;
         int charIndex = 0;
         for (int index = 0; index < chunks.size(); index++) {
-            charIndex = drawDissolvingGlyphs(canvas, value, chunks.get(index).text, x,
+            String chunkText = chunks.get(index).text;
+            charIndex = drawDissolvingGlyphs(canvas, value, chunkText,
+                    wrappedLineX(x, maxWidth, chunkText, align),
                     top + size + index * lineHeight, size, resolved, lineId, charIndex, total,
                     false);
         }
@@ -5578,7 +5582,8 @@ final class LyricsPanelView extends View {
     }
 
     private float drawWrappedText(Canvas canvas, String value, float x, float top, float size,
-                                  int color, float maxWidth, int style, int maxLines) {
+                                  int color, float maxWidth, int style, int maxLines,
+                                  Paint.Align align) {
         if (value == null || value.isEmpty()) return 0f;
         android.graphics.MaskFilter maskFilter = paint.getMaskFilter();
         setTextPaintForValue(size, style, value);
@@ -5588,10 +5593,25 @@ final class LyricsPanelView extends View {
         List<WrappedChunk> chunks = wrapText(value.replace('\n', ' '), maxWidth, maxLines);
         float lineHeight = size * 1.22f;
         for (int i = 0; i < chunks.size(); i++) {
-            drawLyricText(canvas, chunks.get(i).text, x, top + size + i * lineHeight,
-                    size, resolved);
+            drawLyricText(canvas, chunks.get(i).text,
+                    wrappedLineX(x, maxWidth, chunks.get(i).text, align),
+                    top + size + i * lineHeight, size, resolved);
         }
         return chunks.size() * lineHeight;
+    }
+
+    /**
+     * 换行块里单独一行的起点：整块按 {@code align} 对齐，但每行宽度不同，居中 / 右对齐要按行自己
+     * 的宽度偏移（issue #207：以前写死 LEFT，折出来的每行都贴着左边，不吃「歌词水平对齐」）。
+     */
+    private float wrappedLineX(float x, float maxWidth, String text, Paint.Align align) {
+        return x + wrappedLineOffset(Math.max(0f, maxWidth - paint.measureText(text)), align);
+    }
+
+    /** 整块对齐留给单行的偏移量：LEFT 贴左，CENTER 用剩余宽度的一半，RIGHT 用全部剩余宽度。 */
+    static float wrappedLineOffset(float spareWidth, Paint.Align align) {
+        if (align == null || align == Paint.Align.LEFT) return 0f;
+        return align == Paint.Align.RIGHT ? spareWidth : spareWidth * 0.5f;
     }
 
     private float wrappedTextHeight(String value, float size, float maxWidth, int maxLines) {
@@ -6261,9 +6281,10 @@ final class LyricsPanelView extends View {
             int color = withAlpha(baseColor, alpha);
             if (dissolving) {
                 drawWrappedTextDissolving(canvas, value, left, top, size, color, maxWidth,
-                        style, maxLines, lineId);
+                        style, maxLines, lineId, Paint.Align.LEFT);
             } else {
-                drawWrappedText(canvas, value, left, top, size, color, maxWidth, style, maxLines);
+                drawWrappedText(canvas, value, left, top, size, color, maxWidth, style, maxLines,
+                        Paint.Align.LEFT);
             }
             return;
         }
@@ -6311,10 +6332,10 @@ final class LyricsPanelView extends View {
             try {
             if (dissolving) {
                 drawWrappedTextDissolving(offscreen, value, 0f, 0f, size, solidColor, maxWidth,
-                        style, maxLines, lineId);
+                        style, maxLines, lineId, Paint.Align.LEFT);
             } else {
                 drawWrappedText(offscreen, value, 0f, 0f, size, solidColor, maxWidth, style,
-                        maxLines);
+                        maxLines, Paint.Align.LEFT);
             }
             } finally {
                 drawingCachedLyric = false;

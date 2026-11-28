@@ -35,6 +35,10 @@ final class MusicStateStore {
     private static String albumArtUri = "";
     private static String mediaUri = "";
     private static String loadingAlbumArtUri = "";
+    /** 上次加载失败、正在退避的封面地址，以及下次允许重试的时刻（elapsedRealtime，issue #199）。 */
+    private static String failedAlbumArtUri = "";
+    private static long albumArtRetryAtElapsedMs;
+    private static int albumArtFailureCount;
     private static long durationMs = -1L;
     private static long basePositionMs;
     private static long lastReportedPositionMs = -1L;
@@ -109,7 +113,7 @@ final class MusicStateStore {
         String rawTitle = data.title;
         String rawArtist = data.artist;
         String rawAlbum = data.album;
-        String compositeTitle = readsTitleFromArtist(context, normalizedSource)
+        String compositeTitle = readsTitleFromArtist(context, normalizedSource, rawArtist)
                 ? titleFromCompositeArtist(rawArtist) : "";
         boolean hasCompositeIdentity = !TextUtils.isEmpty(compositeTitle)
                 && !sameIdentityText(rawTitle, compositeTitle);
@@ -120,8 +124,12 @@ final class MusicStateStore {
             rejectUnavailableMetadata(normalizedSource, newSourcePackage);
             return;
         }
+        // 复合身份把 rawTitle 拆出来的「歌名」只有在真的会把歌词写进标题槽的通道里才当实时歌词；
+        // 通用 media 桶的播放器给出的是规范元数据，把歌名当歌词会让面板只剩歌名、时间轴永远为空
+        // （issue #201）。
         String incomingLiveSessionLyric = data.sessionLyricPresent
-                ? data.sessionLyric : hasCompositeIdentity ? rawTitle : "";
+                ? data.sessionLyric
+                : hasCompositeIdentity && sourceKeepsLyricInTitle(normalizedSource) ? rawTitle : "";
         String newAlbum = rawAlbum;
         String newMediaId = data.mediaId;
         Bitmap newAlbumArt = AlbumArtLoader.limitShared(data.albumArt, AppPreferences.lowResourceMode(context));
@@ -388,6 +396,7 @@ final class MusicStateStore {
                 liveSessionLyric = "";
                 if (newAlbumArt == null) albumArt = null;
                 loadingAlbumArtUri = "";
+                resetAlbumArtRetryLocked();
                 generationToLoad = ++trackGeneration;
                 cancelLyricLoadLocked();
             }
@@ -444,9 +453,15 @@ final class MusicStateStore {
                 Log.i(TAG, "Track identity source=" + normalizedSource + " title=" + newTitle
                         + " artist=" + newArtist + " duration=" + newDuration
                         + " mediaId=" + newMediaId);
+                if (hasCompositeIdentity) {
+                    DiagnosticLog.record(context, "Playback",
+                            "identity from composite artist title=" + newTitle
+                                    + " artist=" + newArtist + " rawArtist=" + safe(rawArtist));
+                }
             }
             if (albumArt == null && !TextUtils.isEmpty(albumArtUri)
-                    && !TextUtils.equals(albumArtUri, loadingAlbumArtUri)) {
+                    && !TextUtils.equals(albumArtUri, loadingAlbumArtUri)
+                    && albumArtRetryAllowedLocked(albumArtUri, SystemClock.elapsedRealtime())) {
                 loadingAlbumArtUri = albumArtUri;
                 generationForAlbumArt = trackGeneration;
             }
@@ -533,6 +548,7 @@ final class MusicStateStore {
             albumArtUri = "";
             mediaUri = "";
             loadingAlbumArtUri = "";
+            resetAlbumArtRetryLocked();
             durationMs = -1L;
             basePositionMs = 0L;
             lastReportedPositionMs = -1L;
@@ -933,12 +949,48 @@ final class MusicStateStore {
         MultiSourceLyricClient.cancelPendingUpgrade();
     }
 
+    /** 封面加载失败后再次调度的最短间隔：连续失败按 15s、30s、60s… 退避到 5 分钟（issue #199）。 */
+    private static final long ALBUM_ART_RETRY_BASE_MS = 15_000L;
+    private static final long ALBUM_ART_RETRY_MAX_MS = 5L * 60_000L;
+
+    private static boolean albumArtRetryAllowedLocked(String address, long now) {
+        return !TextUtils.equals(address, failedAlbumArtUri) || now >= albumArtRetryAtElapsedMs;
+    }
+
+    private static void resetAlbumArtRetryLocked() {
+        failedAlbumArtUri = "";
+        albumArtRetryAtElapsedMs = 0L;
+        albumArtFailureCount = 0;
+    }
+
+    private static void noteAlbumArtFailureLocked(String address) {
+        albumArtFailureCount = Math.min(8, albumArtFailureCount + 1);
+        long backoff = albumArtRetryDelayMs(albumArtFailureCount);
+        failedAlbumArtUri = address;
+        albumArtRetryAtElapsedMs = SystemClock.elapsedRealtime() + backoff;
+        DiagnosticLog.record(appContext, "AlbumArt", "load failed address=" + address
+                + " retryInMs=" + backoff + " failures=" + albumArtFailureCount);
+    }
+
+    /** 第 {@code failureCount} 次失败后要等多久才重试同一个封面地址（15s 起，翻倍，封顶 5 分钟）。 */
+    static long albumArtRetryDelayMs(int failureCount) {
+        int capped = Math.max(1, Math.min(8, failureCount));
+        return Math.min(ALBUM_ART_RETRY_MAX_MS, ALBUM_ART_RETRY_BASE_MS << (capped - 1));
+    }
+
     private static void scheduleAlbumArtLoad(long generation, String address) {
         ART_EXECUTOR.execute(() -> {
             Bitmap loaded = AlbumArtLoader.load(appContext, address);
             synchronized (LOCK) {
-                if (loaded == null) return;
+                // 无论成功失败都要放开「正在加载」闸门：失败时若一直留着，同一个地址（同一张专辑，
+                // 或播放器只在首曲给封面地址）会让后续每首歌都被判成「已在加载」，封面永远是黑方块
+                // （issue #199）。失败后再按地址退避重试，避免每次状态更新都去拉同一个坏地址。
                 if (TextUtils.equals(address, loadingAlbumArtUri)) loadingAlbumArtUri = "";
+                if (loaded == null) {
+                    noteAlbumArtFailureLocked(address);
+                    return;
+                }
+                resetAlbumArtRetryLocked();
                 if (generation == trackGeneration && TextUtils.equals(address, albumArtUri)) {
                     albumArt = loaded;
                 }
@@ -1139,6 +1191,23 @@ final class MusicStateStore {
      * Chinese text around them — the "歌名-歌手" shape this exists for. Spaced hyphens and the
      * remaining punctuation are unambiguous enough to split on as they are.
      */
+    /**
+     * 「歌名 - 歌手」这类复合歌手，只有强分隔符（两侧带空格的长横线、中点、全角竖线、冒号）才足以
+     * 说明歌手栏里装的不是单纯的歌手名。裸 {@code -} {@code /} {@code |} 同样用来分隔多位歌手
+     * （{@code 周杰伦/费玉清}），在元数据本来就规范的播放器上据此改写歌名会让本地 {@code .lrc}
+     * 按文件名匹配全部失效（issue #201）。
+     */
+    static boolean compositeArtistUsesStrongSeparator(String rawArtist) {
+        String value = safe(rawArtist).trim();
+        for (int group = 0; group < COMPOSITE_SEPARATORS.length - 1; group++) {
+            for (String candidate : COMPOSITE_SEPARATORS[group]) {
+                int found = value.lastIndexOf(candidate);
+                if (found >= 1 && found < value.length() - candidate.length()) return true;
+            }
+        }
+        return false;
+    }
+
     static String titleFromCompositeArtist(String rawArtist) {
         String value = safe(rawArtist).trim();
         for (String[] group : COMPOSITE_SEPARATORS) {
@@ -1234,12 +1303,28 @@ final class MusicStateStore {
      * <p>汽水音乐 always does this — its observed metadata depends on it. For everything else the
      * user opts in: the preference is for the channels whose title slot carries a lyric line,
      * which is AVRCP and the generic MediaSession bucket unknown apps land in. Players with their
-     * own lyric channel keep the plain "title = song, artist = artist" mapping.
+     * own lyric channel keep the plain "title = song, artist = artist" mapping. The generic bucket
+     * also holds car head units whose metadata is already well formed (issue #201), so there a
+     * bare {@code -} / {@code /} / {@code |} in the artist slot is not enough to rewrite the
+     * identity — see {@link #compositeArtistUsesStrongSeparator(String)}.
      */
-    private static boolean readsTitleFromArtist(Context context, String source) {
+    private static boolean readsTitleFromArtist(Context context, String source, String rawArtist) {
         if ("soda".equals(source)) return true;
         if (!AppPreferences.compositeIdentityFromArtist(context)) return false;
-        return "bluetooth".equals(source) || "media".equals(source);
+        if ("bluetooth".equals(source)) return true;
+        if (!"media".equals(source)) return false;
+        // 通用 media 桶里大量是元数据本来就规范的车机自带播放器（比亚迪 USB 音乐等，issue #201）：
+        // 只有强分隔符才说明歌手栏里塞了「歌名 - 歌手」，否则「周杰伦/费玉清」会被当成复合身份，
+        // 歌名被改写、原始歌名被当实时歌词，本地 .lrc 直接匹配不到。
+        return compositeArtistUsesStrongSeparator(rawArtist);
+    }
+
+    /**
+     * 已知会把歌词写进标题槽的通道：汽水的实时歌词、AVRCP 的标题、车机实时歌词通道。
+     * 其它通道把歌名挪去当「实时歌词」只会让时间轴为空（issue #201）。
+     */
+    static boolean sourceKeepsLyricInTitle(String source) {
+        return "soda".equals(source) || "dftc_media".equals(source) || "bluetooth".equals(source);
     }
 
     private static String liveSessionLyricSourceName(String source) {
