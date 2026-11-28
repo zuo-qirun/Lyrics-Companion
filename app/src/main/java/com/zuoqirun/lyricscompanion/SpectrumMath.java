@@ -130,4 +130,41 @@ final class SpectrumMath {
     static float clamp(float value) {
         return Math.max(0f, Math.min(1f, value));
     }
+
+    /**
+     * 把 {@link #BAND_COUNT} 段的分析结果重采样到渲染段数（issue #191）。
+     *
+     * <p>段数变少时取组内峰值，保留短促的鼓点；段数变多时在相邻段之间线性插值，避免出现阶梯。
+     * 真实采集仍是 32 段，这里只影响画出来的柱子数量。</p>
+     *
+     * @param out 目标缓冲，长度即渲染段数；与 {@code levels} 等长时直接拷贝。
+     */
+    static void resample(float[] levels, float[] out) {
+        if (levels == null || levels.length == 0 || out == null || out.length == 0) return;
+        int target = out.length;
+        if (target == levels.length) {
+            System.arraycopy(levels, 0, out, 0, target);
+            return;
+        }
+        if (target < levels.length) {
+            for (int i = 0; i < target; i++) {
+                int start = i * levels.length / target;
+                int end = Math.max(start + 1, (i + 1) * levels.length / target);
+                float peak = 0f;
+                for (int j = start; j < end && j < levels.length; j++) {
+                    peak = Math.max(peak, levels[j]);
+                }
+                out[i] = clamp(peak);
+            }
+            return;
+        }
+        float step = (levels.length - 1f) / (target - 1f);
+        for (int i = 0; i < target; i++) {
+            float position = i * step;
+            int low = (int) position;
+            int high = Math.min(levels.length - 1, low + 1);
+            float fraction = position - low;
+            out[i] = clamp(levels[low] + (levels[high] - levels[low]) * fraction);
+        }
+    }
 }

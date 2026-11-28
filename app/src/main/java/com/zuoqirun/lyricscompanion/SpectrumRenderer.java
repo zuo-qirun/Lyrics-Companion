@@ -17,23 +17,45 @@ final class SpectrumRenderer {
     };
     private SpectrumRenderer() { }
 
+    /** 默认柱宽系数：原来写死的 {@code slot * 0.58}。 */
+    static final float DEFAULT_BAR_WIDTH = 0.58f;
+    /** 波点样式相对柱状的宽度比例：原来 0.34 / 0.58。 */
+    private static final float DOT_WIDTH_RATIO = 0.34f / 0.58f;
+
+    /**
+     * @param bandCount   渲染段数；与 {@code levels} 不同时先重采样（issue #191）。0/负数表示原样。
+     * @param widthFactor 柱宽系数，0.58 即原来的固定值。
+     */
     static void draw(Canvas canvas, Paint paint, RectF bounds, float[] levels, String style,
-                     String colorMode, int baseColor, int customColor, int[] artworkPalette) {
+                     String colorMode, int baseColor, int customColor, int[] artworkPalette,
+                     int bandCount, float widthFactor) {
         if (bounds.width() <= 1f || bounds.height() <= 1f || levels == null || levels.length == 0) {
             return;
         }
         paint.setStyle(Paint.Style.FILL);
         paint.setStrokeCap(Paint.Cap.ROUND);
         paint.setShader(null);
-        int count = levels.length;
-        float slot = bounds.width() / count;
-        float itemWidth = Math.max(1f, slot * ("dots".equals(style) ? 0.34f : 0.58f));
         DrawScratch scratch = SCRATCH.get();
+        float[] source = levels;
+        int requested = bandCount <= 0 ? levels.length : bandCount;
+        if (requested != levels.length) {
+            if (scratch.resampled == null || scratch.resampled.length != requested) {
+                scratch.resampled = new float[requested];
+            }
+            SpectrumMath.resample(levels, scratch.resampled);
+            source = scratch.resampled;
+        }
+        int count = source.length;
+        float slot = bounds.width() / count;
+        float factor = widthFactor <= 0f ? DEFAULT_BAR_WIDTH
+                : Math.max(0.05f, Math.min(1f, widthFactor));
+        if ("dots".equals(style)) factor *= DOT_WIDTH_RATIO;
+        float itemWidth = Math.max(1f, slot * factor);
         Path wave = "wave".equals(style) ? scratch.wave : null;
         if (wave != null) wave.reset();
         RectF item = scratch.item;
         for (int i = 0; i < count; i++) {
-            float level = clamp(levels[i]);
+            float level = clamp(source[i]);
             int color = colorAt(i, count, colorMode, baseColor, customColor, artworkPalette);
             paint.setColor(withAlpha(color, 220));
             float centerX = bounds.left + slot * (i + 0.5f);
@@ -91,6 +113,8 @@ final class SpectrumRenderer {
     private static final class DrawScratch {
         final Path wave = new Path();
         final RectF item = new RectF();
+        /** 重采样缓冲：只在渲染段数变化时重建。 */
+        float[] resampled;
     }
 
     private static int hslColor(float hue, float saturation, float lightness) {

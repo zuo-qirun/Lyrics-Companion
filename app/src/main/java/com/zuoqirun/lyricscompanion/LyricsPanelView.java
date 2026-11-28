@@ -1372,7 +1372,9 @@ final class LyricsPanelView extends View {
             centerY = height - radius - 11f * density * contentScale;
         }
         radius *= controlScale;
-        spacing *= controlScale;
+        // 按钮间距单独可调（issue #194）：只缩放步进，半径与整组居中锚点仍然按上面的样式走。
+        spacing = scaledSpacing(spacing, AppPreferences.playbackControlSpacing(getContext()))
+                * controlScale;
         // 偏移按面板尺寸的百分比算、按屏读（issue #73）；夹取用「这一组按钮实际占的半宽/半高」，
         // 而不是写死的三键 inset——只留 1 个键时也能真的贴到面板边上。
         centerX = PlaybackControlLayoutMath.resolvedCenter(centerX, width,
@@ -1385,6 +1387,11 @@ final class LyricsPanelView extends View {
         centerX = PlaybackControlLayoutMath.clampCenter(centerX, width, halfWidth);
         centerY = PlaybackControlLayoutMath.clampCenter(centerY, height, halfHeight);
         return new PlaybackControlLayout(centerX, centerY, radius, spacing);
+    }
+
+    /** 纯函数：把播放按钮间距按百分比缩放（issue #194），60%–180%。 */
+    static float scaledSpacing(float spacing, int percent) {
+        return spacing * Math.max(60, Math.min(180, percent)) / 100f;
     }
 
     /**
@@ -1601,7 +1608,9 @@ final class LyricsPanelView extends View {
                 // Panel metadata: its own colours, and never an outline.
                 drawingMetadata = true;
                 drawCentered(canvas, status, baseline, statusSize,
-                        snapshot.playing ? 0xFF6EE7F2 : 0xFF8392A8, usableWidth, Typeface.BOLD);
+                        snapshot.playing ? AppPreferences.classicStatusPlayingColor(getContext(), secondary)
+                                : AppPreferences.classicStatusPausedColor(getContext(), secondary),
+                        usableWidth, Typeface.BOLD);
                 drawingMetadata = false;
                 continue;
             }
@@ -2958,7 +2967,9 @@ final class LyricsPanelView extends View {
         SpectrumRenderer.draw(canvas, paint, spectrumRect, compactDisplayedSpectrum,
                 AppPreferences.spectrumStyle(getContext(), secondary),
                 AppPreferences.spectrumColorMode(getContext(), secondary), color,
-                spectrumColor, palette);
+                spectrumColor, palette,
+                AppPreferences.spectrumBands(getContext(), secondary),
+                AppPreferences.spectrumBarWidthPercent(getContext(), secondary) / 100f);
         float density = getResources().getDisplayMetrics().density;
         float trackHeight = Math.max(1.5f * density, height * 0.035f);
         // Keep the continuous progress indicator against the card edge instead of sharing the
@@ -3983,7 +3994,9 @@ final class LyricsPanelView extends View {
         SpectrumRenderer.draw(canvas, paint, spectrumRect, compactDisplayedSpectrum,
                 AppPreferences.spectrumStyle(getContext(), secondary),
                 AppPreferences.spectrumColorMode(getContext(), secondary), lyricColor(0xFFFFCA66),
-                AppPreferences.compactSpectrumColor(getContext(), secondary), palette);
+                AppPreferences.compactSpectrumColor(getContext(), secondary), palette,
+                AppPreferences.spectrumBands(getContext(), secondary),
+                AppPreferences.spectrumBarWidthPercent(getContext(), secondary) / 100f);
         compactSpectrumAnimating = snapshot.playing;
     }
 

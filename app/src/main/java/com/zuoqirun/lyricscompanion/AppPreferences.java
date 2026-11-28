@@ -146,6 +146,9 @@ final class AppPreferences {
     static final String KEY_ARTIST_COLOR = "artist_color";
     static final String KEY_PLAYER_COLOR = "player_color";
     static final String KEY_LYRIC_SOURCE_COLOR = "lyric_source_color";
+    /** 经典样式状态行（播放器 · 播放中 / 暂停）颜色；0 = 沿用内置配色（issue #196）。 */
+    static final String KEY_CLASSIC_STATUS_PLAYING_COLOR = "classic_status_playing_color";
+    static final String KEY_CLASSIC_STATUS_PAUSED_COLOR = "classic_status_paused_color";
     static final String KEY_BACKGROUND_LIGHT_COLOR = "background_light_color";
     static final String KEY_BACKGROUND_DARK_COLOR = "background_dark_color";
     static final String KEY_ISLAND_SECOND_ROW = "island_second_row";
@@ -218,6 +221,13 @@ final class AppPreferences {
     static final String KEY_SPECTRUM_ENABLED = "spectrum_enabled";
     static final String KEY_SPECTRUM_STYLE = "spectrum_style";
     static final String KEY_SPECTRUM_COLOR_MODE = "spectrum_color_mode";
+    /** 频谱段数与柱宽（issue #191）：段数只影响渲染分段，真实采集仍是 32 段。 */
+    static final String KEY_SPECTRUM_BANDS = "spectrum_bands";
+    static final String KEY_SPECTRUM_BAR_WIDTH = "spectrum_bar_width";
+    /** 残留会话自动退出的秒数；0 = 关闭（issue #204）。 */
+    static final String KEY_STALE_SESSION_SECONDS = "stale_session_seconds";
+    /** 播放控制按钮间距（百分比，issue #194）：所有屏幕共用，和按钮大小一样是全局项。 */
+    static final String KEY_PLAYBACK_CONTROL_SPACING = "playback_control_spacing";
     static final String KEY_REAL_SPECTRUM_CAPTURE_RATE = "real_spectrum_capture_rate";
     static final String KEY_TAP_OVERLAY_RETURNS_TO_PLAYER = "tap_overlay_returns_to_player";
     static final String KEY_LAUNCH_OVERLAY_ON_ICON = "launch_overlay_on_icon";
@@ -1449,6 +1459,18 @@ final class AppPreferences {
         return displayInt(context, secondary, KEY_LYRIC_SOURCE_COLOR, 0);
     }
 
+    /** 经典状态行「播放中」颜色（issue #196）：0 = 内置青蓝。 */
+    static int classicStatusPlayingColor(Context context, boolean secondary) {
+        int value = displayInt(context, secondary, KEY_CLASSIC_STATUS_PLAYING_COLOR, 0);
+        return value == 0 ? 0xFF6EE7F2 : value;
+    }
+
+    /** 经典状态行「已暂停」颜色（issue #196）：0 = 内置灰蓝。 */
+    static int classicStatusPausedColor(Context context, boolean secondary) {
+        int value = displayInt(context, secondary, KEY_CLASSIC_STATUS_PAUSED_COLOR, 0);
+        return value == 0 ? 0xFF8392A8 : value;
+    }
+
     static void setMetadataColor(Context context, boolean secondary, String key, int color) {
         putDisplayInt(context, secondary, key, color == 0 ? 0 : color | 0xFF000000);
     }
@@ -1980,6 +2002,41 @@ final class AppPreferences {
         String value = displayString(context, secondary, KEY_SPECTRUM_COLOR_MODE, "lyric");
         return "custom".equals(value) || "rainbow".equals(value)
                 || "artwork".equals(value) ? value : "lyric";
+    }
+
+    /** 频谱渲染段数（issue #191）：只换渲染分段，真实 FFT 仍是 {@link SpectrumMath#BAND_COUNT}。 */
+    static int spectrumBands(Context context, boolean secondary) {
+        int value = displayInt(context, secondary, KEY_SPECTRUM_BANDS, SpectrumMath.BAND_COUNT);
+        return clampSpectrumBands(value);
+    }
+
+    static int clampSpectrumBands(int value) {
+        if (value == 16 || value == 24 || value == 48 || value == 64) return value;
+        return SpectrumMath.BAND_COUNT;
+    }
+
+    /** 柱宽百分比（issue #191）：默认 58，即原来写死的 slot * 0.58。 */
+    static int spectrumBarWidthPercent(Context context, boolean secondary) {
+        return clampSpectrumBarWidth(displayInt(context, secondary, KEY_SPECTRUM_BAR_WIDTH, 58));
+    }
+
+    static int clampSpectrumBarWidth(int value) {
+        return Math.max(20, Math.min(100, value));
+    }
+
+    /** 残留会话自动退出（issue #204）的秒数，0 = 关闭。 */
+    static int staleSessionSeconds(Context context) {
+        return Math.max(0, Math.min(300, get(context).getInt(KEY_STALE_SESSION_SECONDS, 30)));
+    }
+
+    static long staleSessionTimeoutMs(Context context) {
+        return staleSessionSeconds(context) * 1000L;
+    }
+
+    /** 播放控制按钮间距（issue #194）：默认 100%，即原有各样式的固定倍数。 */
+    static int playbackControlSpacing(Context context) {
+        return Math.max(60, Math.min(180,
+                get(context).getInt(KEY_PLAYBACK_CONTROL_SPACING, 100)));
     }
 
     static String realSpectrumCaptureRate(Context context) {

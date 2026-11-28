@@ -411,6 +411,19 @@ public final class DisplaySettingsActivity extends AppCompatActivity implements 
                     AppPreferences.spectrumColorMode(this, secondary),
                     value -> AppPreferences.putDisplayString(this, secondary,
                             AppPreferences.KEY_SPECTRUM_COLOR_MODE, value));
+            // 段数与柱宽（issue #191）：真实采集仍是 32 段，这里只改画出来的柱数/柱宽。
+            addChoice(spectrum, "频谱段数", AppPreferences.KEY_SPECTRUM_BANDS,
+                    new String[]{"16 段", "24 段", "32 段（默认）", "48 段", "64 段"},
+                    new String[]{"16", "24", "32", "48", "64"},
+                    String.valueOf(AppPreferences.spectrumBands(this, secondary)),
+                    value -> AppPreferences.putDisplayInt(this, secondary,
+                            AppPreferences.KEY_SPECTRUM_BANDS,
+                            AppPreferences.clampSpectrumBands(parseIntOrZero(value))));
+            addSeek(spectrum, "柱宽", AppPreferences.KEY_SPECTRUM_BAR_WIDTH, 20, 100,
+                    AppPreferences.spectrumBarWidthPercent(this, secondary), "%",
+                    value -> AppPreferences.putDisplayInt(this, secondary,
+                            AppPreferences.KEY_SPECTRUM_BAR_WIDTH,
+                            AppPreferences.clampSpectrumBarWidth(value)));
             // 律动/频谱条的大小（issue #57）：0% = 沿用原来的 14–42dp / 面板高 15%。
             addSeek(spectrum, "律动高度（0 = 跟随样式）", AppPreferences.KEY_SPECTRUM_HEIGHT_PERCENT, 0, SpectrumLayoutMath.MAX_HEIGHT_PERCENT,
                     Math.max(0, AppPreferences.spectrumHeightPercent(this, secondary)), "%",
@@ -438,6 +451,11 @@ public final class DisplaySettingsActivity extends AppCompatActivity implements 
                     AppPreferences.playbackControlScale(this), "%",
                     value -> AppPreferences.get(this).edit()
                             .putInt(AppPreferences.KEY_PLAYBACK_CONTROL_SCALE, value).apply());
+            // 按钮间距（issue #194）：原来恒为半径的 2.45–3.1 倍，车机上容易误触。
+            addSeek(controls, "播放按钮间距", AppPreferences.KEY_PLAYBACK_CONTROL_SPACING, 60, 180,
+                    AppPreferences.playbackControlSpacing(this), "%",
+                    value -> AppPreferences.get(this).edit()
+                            .putInt(AppPreferences.KEY_PLAYBACK_CONTROL_SPACING, value).apply());
             addSeek(controls, "播放按钮水平位置", AppPreferences.KEY_PLAYBACK_CONTROL_X, -AppPreferences.PLAYBACK_CONTROL_OFFSET_LIMIT,
                     AppPreferences.PLAYBACK_CONTROL_OFFSET_LIMIT,
                     AppPreferences.playbackControlX(this, secondary), "%",
@@ -481,6 +499,10 @@ public final class DisplaySettingsActivity extends AppCompatActivity implements 
                     AppPreferences.playbackControlScale(this), "%",
                     value -> AppPreferences.get(this).edit()
                             .putInt(AppPreferences.KEY_PLAYBACK_CONTROL_SCALE, value).apply());
+            addSeek(controls, "播放按钮间距", AppPreferences.KEY_PLAYBACK_CONTROL_SPACING, 60, 180,
+                    AppPreferences.playbackControlSpacing(this), "%",
+                    value -> AppPreferences.get(this).edit()
+                            .putInt(AppPreferences.KEY_PLAYBACK_CONTROL_SPACING, value).apply());
             addSeek(controls, "播放按钮水平位置", AppPreferences.KEY_PLAYBACK_CONTROL_X, -AppPreferences.PLAYBACK_CONTROL_OFFSET_LIMIT,
                     AppPreferences.PLAYBACK_CONTROL_OFFSET_LIMIT,
                     AppPreferences.playbackControlX(this, true), "%",
@@ -492,6 +514,24 @@ public final class DisplaySettingsActivity extends AppCompatActivity implements 
                     value -> AppPreferences.putDisplayInt(this, true,
                             AppPreferences.KEY_PLAYBACK_CONTROL_Y, value));
             addCard(controls, SettingsCatalog.Category.INTERACTION);
+        }
+
+        // 残留会话（issue #204）：车机蓝牙或原厂播放器只给一次会话、之后不再更新进度时，
+        // 面板会永远停在上一个播放器的歌词上。
+        if (!secondary) {
+            LinearLayout session = card("播放会话");
+            addSeek(session, "无进度超过此时长后回到「等待音乐」",
+                    AppPreferences.KEY_STALE_SESSION_SECONDS, 0,
+                    SessionFreshnessRules.MAX_TIMEOUT_SECONDS,
+                    AppPreferences.staleSessionSeconds(this), " 秒",
+                    value -> AppPreferences.get(this).edit()
+                            .putInt(AppPreferences.KEY_STALE_SESSION_SECONDS,
+                                    SessionFreshnessRules.clampTimeoutSeconds(value)).apply());
+            addHelp(session, text("车机蓝牙或原厂播放器只上报一次会话、之后不再更新进度时，面板回到「等待音乐」，"
+                    + "不会一直显示上一个播放器的歌词。0 秒表示关闭该判定；每次判定都会写入诊断日志，"
+                    + "随反馈的诊断快照一起上传。",
+                    12, 0xFFD7E1EE, false));
+            addCard(session, SettingsCatalog.Category.INTERACTION);
         }
 
         LinearLayout playbackFade = card("播放按钮自动淡化（所有屏幕）");
@@ -1215,6 +1255,16 @@ public final class DisplaySettingsActivity extends AppCompatActivity implements 
 
     private static int clamp(int value, int min, int max) {
         return Math.max(min, Math.min(max, value));
+    }
+
+    /** 下拉选择里存的是字符串，解析失败按 0 处理，由 clamp* 回落到默认值。 */
+    private static int parseIntOrZero(String value) {
+        if (value == null) return 0;
+        try {
+            return Integer.parseInt(value.trim());
+        } catch (NumberFormatException ignored) {
+            return 0;
+        }
     }
 
     private static String formatValue(int value, String suffix) {

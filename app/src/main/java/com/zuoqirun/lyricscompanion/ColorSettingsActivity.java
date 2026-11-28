@@ -224,6 +224,13 @@ public final class ColorSettingsActivity extends AppCompatActivity implements Di
                 AppPreferences.playerColor(this, secondary), 0xFF6EE7F2);
         addMetadataColor(parent, secondary, "歌词来源颜色", AppPreferences.KEY_LYRIC_SOURCE_COLOR,
                 AppPreferences.lyricSourceColor(this, secondary), 0xFFFFCA66);
+        // 经典样式的状态行（播放器 / 播放中 / 歌词来源）原来写死青色与灰蓝（issue #196）。
+        addMetadataColor(parent, secondary, "经典状态行颜色（播放中）",
+                AppPreferences.KEY_CLASSIC_STATUS_PLAYING_COLOR,
+                AppPreferences.classicStatusPlayingColor(this, secondary), 0xFF6EE7F2);
+        addMetadataColor(parent, secondary, "经典状态行颜色（暂停）",
+                AppPreferences.KEY_CLASSIC_STATUS_PAUSED_COLOR,
+                AppPreferences.classicStatusPausedColor(this, secondary), 0xFF8392A8);
         parent = colorSection("背景与频谱配色", SettingsCatalog.Category.COLOR_BACKGROUND);
         addColor(parent, "白天歌词背景颜色", AppPreferences.KEY_BACKGROUND_LIGHT_COLOR, "自动时使用当前样式背景。",
                 AppPreferences.backgroundLightColor(this, secondary), 0xFFF3F7FC,

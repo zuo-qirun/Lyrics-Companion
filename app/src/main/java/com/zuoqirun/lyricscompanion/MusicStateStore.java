@@ -50,6 +50,8 @@ final class MusicStateStore {
     private static float playbackSpeed;
     private static long lastExplicitPlayingElapsedMs = -1L;
     private static long lastPositionEvidenceElapsedMs = -1L;
+    /** 死会话降级只记一条日志，避免每帧写诊断（issue #204）。 */
+    private static boolean sessionExpiryLogged;
     private static String playingReason = "no_playing_evidence";
     private static long trackGeneration;
     private static String trackKey = "";
@@ -506,6 +508,7 @@ final class MusicStateStore {
             notificationProgressUnknown = true;
             lastExplicitPlayingElapsedMs = -1L;
             lastPositionEvidenceElapsedMs = -1L;
+            sessionExpiryLogged = false;
             playingReason = "retained_metadata_only";
         }
         if (appContext != null) AudioSpectrumSource.setPlaybackActive(appContext, false);
@@ -536,6 +539,7 @@ final class MusicStateStore {
             playing = false;
             lastExplicitPlayingElapsedMs = -1L;
             lastPositionEvidenceElapsedMs = -1L;
+            sessionExpiryLogged = false;
             playingReason = "no_playing_evidence";
             notificationProgressUnknown = false;
             source = "media";
@@ -628,6 +632,21 @@ final class MusicStateStore {
      */
     private static MusicSnapshot snapshotLocked(long position, long lyricPosition,
                                                 boolean observePlayback) {
+        long nowElapsedMs = SystemClock.elapsedRealtime();
+        if (sessionExpiredLocked(nowElapsedMs)) {
+            if (!sessionExpiryLogged) {
+                sessionExpiryLogged = true;
+                DiagnosticLog.record(appContext, "Playback", "session expired: no position evidence for "
+                        + (nowElapsedMs - lastPositionEvidenceElapsedMs) + "ms source=" + source
+                        + " title=" + title);
+            }
+            // 死会话整份降级成「没有会话」，面板回到「歌词伴侣 · 等待音乐」，不再挂着上一首的歌词
+            // （issue #204）。标题与封面也不留：留下只会让人以为还在播那一首。
+            return new MusicSnapshot(false, false, sourceName, "", "", null, durationMs,
+                    0L, lyricLoadFinished, false, "", LrcTimeline.At.EMPTY,
+                    java.util.Collections.emptyList());
+        }
+        sessionExpiryLogged = false;
         LrcTimeline.At catalogAt = timeline.at(lyricPosition);
         boolean liveLyricAvailable = isLiveSessionLyricFallbackAvailable(source,
                 lyricLoadFinished, timeline, liveSessionLyric);
@@ -651,6 +670,16 @@ final class MusicStateStore {
                 position, lyricLoadFinished, catalogLyricAvailable || liveLyricAvailable,
                 displayedLyricSource, at, liveLyricAvailable ? java.util.Collections.emptyList()
                         : timeline.renderLines());
+    }
+
+    /**
+     * Whether the current session should be treated as dead: it still claims to play, but no position
+     * evidence has arrived for longer than the configured timeout (issue #204).
+     */
+    private static boolean sessionExpiredLocked(long nowElapsedMs) {
+        if (appContext == null) return false;
+        return SessionFreshnessRules.expired(active, playing, nowElapsedMs,
+                lastPositionEvidenceElapsedMs, AppPreferences.staleSessionTimeoutMs(appContext));
     }
 
     /**

@@ -42,7 +42,9 @@ final class BottomSpectrumView extends View {
         SpectrumRenderer.draw(canvas, paint, spectrumArea, displayed,
                 AppPreferences.spectrumStyle(getContext(), false),
                 AppPreferences.spectrumColorMode(getContext(), false), lyricColor,
-                AppPreferences.compactSpectrumColor(getContext(), false), palette);
+                AppPreferences.compactSpectrumColor(getContext(), false), palette,
+                AppPreferences.spectrumBands(getContext(), false),
+                AppPreferences.spectrumBarWidthPercent(getContext(), false) / 100f);
         postInvalidateDelayed(snapshot.playing ? 50L : 500L);
     }
 

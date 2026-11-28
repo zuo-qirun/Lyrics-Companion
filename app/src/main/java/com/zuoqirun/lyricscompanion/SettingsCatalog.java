@@ -38,6 +38,8 @@ final class SettingsCatalog {
         if (key.startsWith("lyric_cache") || AppPreferences.KEY_PLAYBACK_FADE.equals(key)
                 || AppPreferences.KEY_PLAYBACK_FADE_SECONDS.equals(key)
                 || AppPreferences.KEY_PLAYBACK_CONTROL_SCALE.equals(key)
+                || AppPreferences.KEY_PLAYBACK_CONTROL_SPACING.equals(key)
+                || AppPreferences.KEY_STALE_SESSION_SECONDS.equals(key)
                 || AppPreferences.KEY_FULLSCREEN_CLOSE_MODE.equals(key)
                 || AppPreferences.KEY_OVERLAY_CLOSE_MODE.equals(key)) return "所有屏幕";
         return AppPreferences.isStyleScopedKey(key) ? "本屏 · 当前样式" : "本屏 · 所有样式";
@@ -100,6 +102,8 @@ final class SettingsCatalog {
     private static String dependencyReason(String key, String style, Values values) {
         if ((AppPreferences.KEY_SPECTRUM_STYLE.equals(key)
                 || AppPreferences.KEY_SPECTRUM_COLOR_MODE.equals(key)
+                || AppPreferences.KEY_SPECTRUM_BANDS.equals(key)
+                || AppPreferences.KEY_SPECTRUM_BAR_WIDTH.equals(key)
                 || AppPreferences.KEY_SPECTRUM_HEIGHT_PERCENT.equals(key)
                 || AppPreferences.KEY_SPECTRUM_GAP_DP.equals(key))
                 && !values.enabled(AppPreferences.KEY_SPECTRUM_ENABLED)) return "开启律动与频谱后可调整";
