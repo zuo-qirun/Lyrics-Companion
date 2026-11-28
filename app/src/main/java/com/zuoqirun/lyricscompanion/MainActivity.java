@@ -6,6 +6,7 @@ import android.content.ComponentName;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
@@ -1759,8 +1760,9 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
                 .setNegativeButton("取消", null)
                 .show();
         UPDATE_EXECUTOR.execute(() -> {
+            // “includePlayers” 让没有桌面入口的车机内置播放器（USB 音乐等）也能被选中，issue #200。
             List<InstalledAppListCache.AppChoice> apps = InstalledAppListCache.load(this,
-                    AppPreferences.observedPlayerPackages(this));
+                    AppPreferences.observedPlayerPackages(this), false, true);
             handler.post(() -> {
                 if (loadingDialog.isShowing()) loadingDialog.dismiss();
                 if (isFinishing() || (Build.VERSION.SDK_INT >= 17 && isDestroyed())) return;
@@ -1785,19 +1787,28 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(dp(4), 0, dp(4), 0);
         content.addView(appSearchField(adapter));
+        MaterialButton manual = button("手动添加包名（含无桌面入口应用）", false);
+        manual.setOnClickListener(v -> addCatalogPackage(adapter));
+        LinearLayout.LayoutParams manualParams = new LinearLayout.LayoutParams(-1, dp(48));
+        manualParams.topMargin = dp(8);
+        content.addView(manual, manualParams);
         content.addView(list, new LinearLayout.LayoutParams(-1, dp(440)));
         new MaterialAlertDialogBuilder(this)
                 .setTitle(catalogLabel + "词库 · 强制匹配")
                 .setView(content)
                 .setNegativeButton("取消", null)
                 .setPositiveButton("保存", (dialog, which) -> {
+                    // 先处理勾选项（含手动添加的包名，它们可能不在 apps 里），再清理本词库的旧绑定。
+                    for (String packageName : selected) {
+                        AppPreferences.putPlayerPackageLyricCatalog(this, packageName, catalog);
+                        // 记住包名，下次打开选择器时它仍以「已绑定」出现，可以取消勾选（issue #200）。
+                        AppPreferences.rememberPlayerPackage(this, packageName);
+                    }
                     for (InstalledAppListCache.AppChoice app : apps) {
+                        if (selected.contains(app.packageName)) continue;
                         String current = AppPreferences.playerPackageLyricCatalogOverride(this,
                                 app.packageName);
-                        if (selected.contains(app.packageName)) {
-                            AppPreferences.putPlayerPackageLyricCatalog(this, app.packageName,
-                                    catalog);
-                        } else if (catalog.equals(current)) {
+                        if (catalog.equals(current)) {
                             AppPreferences.putPlayerPackageLyricCatalog(this, app.packageName, "");
                         }
                     }
@@ -1807,6 +1818,37 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
                     SafeToast.show(this, "已保存 " + catalogLabel + " 强制匹配应用", Toast.LENGTH_SHORT);
                 })
                 .show();
+    }
+
+    private void addCatalogPackage(AppChoiceListAdapter adapter) {
+        TextInputEditText editor = new TextInputEditText(this);
+        editor.setSingleLine(true);
+        editor.setHint("例如 com.flyme.auto.localmusic.usb");
+        editor.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(24), dp(8), dp(24), dp(8));
+        content.addView(text("输入已安装应用的准确包名；车机内置的 USB 音乐等没有桌面入口，"
+                + "列表里也找不到时用它补上。", 13, 0xFFA9B6C8, false));
+        content.addView(editor, new LinearLayout.LayoutParams(-1, -2));
+        AlertDialog dialog = new MaterialAlertDialogBuilder(this)
+                .setTitle("添加已安装应用")
+                .setView(content)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("添加", null)
+                .create();
+        dialog.setOnShowListener(v -> dialog.getButton(DialogInterface.BUTTON_POSITIVE)
+                .setOnClickListener(button -> {
+                    InstalledAppListCache.AppChoice app = InstalledAppListCache.resolveInstalledPackage(
+                            this, editor.getText() == null ? "" : editor.getText().toString());
+                    if (app == null) {
+                        editor.setError("未找到此包名，或不能选择歌词伴侣自身");
+                        return;
+                    }
+                    adapter.addSelected(app);
+                    dialog.dismiss();
+                }));
+        dialog.show();
     }
 
     private TextInputLayout appSearchField(AppChoiceListAdapter adapter) {
