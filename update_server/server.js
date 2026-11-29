@@ -4,6 +4,7 @@ const crypto = require("crypto");
 const fs = require("fs");
 const http = require("http");
 const path = require("path");
+const zlib = require("zlib");
 const {spawn} = require("child_process");
 const {loadEnv} = require("./release-sync-config");
 const {DiagnosticStore, FeedbackStore, OnlineTracker, normalizeClientId} = require("./community");
@@ -57,10 +58,39 @@ function sha256(filePath) {
   return crypto.createHash("sha256").update(fs.readFileSync(filePath)).digest("hex");
 }
 
-function sendJson(res, status, value) {
-  const body = Buffer.from(JSON.stringify(value, null, 2) + "\n");
-  res.writeHead(status, {"content-type": "application/json; charset=utf-8",
-    "content-length": body.length, "cache-control": "no-store"});
+function sendJson(res, status, value, options = {}) {
+  const body = Buffer.from(JSON.stringify(value, null, options.compact ? 0 : 2) + "\n");
+  const headers = {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": options.private ? "private, no-cache" : "no-store",
+    "vary": "accept-encoding",
+  };
+  if (options.private) {
+    // 管理面板的数据是私有的，CDN 不该缓存；但带上强 ETag 后浏览器重载只需要一次 304，
+    // 不用把几十 MB 的诊断正文再拉一遍。
+    const etag = "\"" + crypto.createHash("sha1").update(body).digest("base64").slice(0, 20) + "\"";
+    headers.etag = etag;
+    const ifNoneMatch = res.req && res.req.headers["if-none-match"];
+    if (ifNoneMatch && String(ifNoneMatch).split(",").some(
+      (value) => value.trim() === etag || value.trim() === "W/" + etag)) {
+      res.writeHead(304, headers);
+      res.end();
+      return;
+    }
+  }
+  const acceptEncoding = String(res.req && res.req.headers["accept-encoding"] || "");
+  if (body.length > 1024 && /(^|[,\s])gzip\b/i.test(acceptEncoding)) {
+    // JSON 里全是重复的键名与日志文本，gzip 通常能压到原来的 1/10～1/20，
+    // 弱网与 CDN 回源时差别很明显。
+    const compressed = zlib.gzipSync(body, {level: 6});
+    headers["content-encoding"] = "gzip";
+    headers["content-length"] = compressed.length;
+    res.writeHead(status, headers);
+    res.end(compressed);
+    return;
+  }
+  headers["content-length"] = body.length;
+  res.writeHead(status, headers);
   res.end(body);
 }
 
@@ -362,20 +392,25 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === "/api/admin/feedback") {
       if (!requireAdmin(req, res)) return;
       if (req.method !== "GET") { sendText(res, 405, "method not allowed"); return; }
-      sendJson(res, 200, {ok: true, feedback: feedbackStore.list(url.searchParams.get("limit"))});
+      sendJson(res, 200, {ok: true, feedback: feedbackStore.list(url.searchParams.get("limit"))},
+        {private: true});
       return;
     }
     if (url.pathname === "/api/admin/diagnostics") {
       if (!requireAdmin(req, res)) return;
       if (req.method !== "GET") { sendText(res, 405, "method not allowed"); return; }
-      // summary=1（`?summary`）去掉 details，只留长度与开头 300 字：给聊天机器人这类客户端用，
-      // 默认仍是全量，管理面板照旧渲染完整正文。
+      // summary=1（`?summary`）去掉 details，只留长度与开头 300 字：给聊天机器人这类客户端用。
+      // details=NNNN 把每条正文截到 N 字符并标记 detailsTruncated：管理面板列表用这个，
+      // 30 条 × 1.2 MB 正文是面板加载慢的主因；点开单条时再走 /api/admin/diagnostics/<id>。
       const rawSummary = url.searchParams.get("summary");
       const summary = (rawSummary !== null && rawSummary !== "0")
         || url.searchParams.get("fields") === "summary";
-      sendJson(res, 200, {ok: true, summary,
+      const requestedDetails = Math.floor(Number(url.searchParams.get("details")) || 0);
+      const detailsLimit = requestedDetails > 0 ? Math.min(requestedDetails, 400_000) : 0;
+      sendJson(res, 200, {ok: true, summary, detailsLimit,
         diagnostics: diagnosticStore.list(url.searchParams.get("limit"),
-          {summary, kind: url.searchParams.get("kind") || ""})});
+          {summary, detailsLimit, kind: url.searchParams.get("kind") || ""})},
+        {private: true, compact: true});
       return;
     }
     const diagnosticRoute = url.pathname.match(/^\/api\/admin\/diagnostics\/([a-f0-9-]{36})$/i);
@@ -384,7 +419,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method !== "GET") { sendText(res, 405, "method not allowed"); return; }
       const entry = diagnosticStore.get(diagnosticRoute[1]);
       if (!entry) { sendJson(res, 404, {ok: false, error: "diagnostic not found"}); return; }
-      sendJson(res, 200, {ok: true, diagnostic: entry});
+      sendJson(res, 200, {ok: true, diagnostic: entry}, {private: true, compact: true});
       return;
     }
     const replyRoute = url.pathname.match(/^\/api\/admin\/feedback\/([a-f0-9-]{36})\/replies$/i);

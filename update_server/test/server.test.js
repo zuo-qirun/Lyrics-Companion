@@ -130,6 +130,25 @@ test("HTTP server accepts heartbeats and persists bounded feedback", async () =>
       {headers: adminHeaders})).json();
     assert.equal(full.summary, false);
     assert.equal(full.diagnostics[0].details.length, largeDetails.length);
+
+    // details=NNNN：管理面板列表用的截断模式，正文只给前 N 字并标记 truncated。
+    const truncated = await (await fetch(
+      `http://127.0.0.1:${port}/api/admin/diagnostics?limit=30&details=4000`,
+      {headers: adminHeaders})).json();
+    assert.equal(truncated.detailsLimit, 4000);
+    assert.equal(truncated.diagnostics[0].details.length, 4000);
+    assert.equal(truncated.diagnostics[0].detailsTruncated, true);
+    assert.equal(truncated.diagnostics[0].detailsLength, largeDetails.length);
+
+    // 私有数据带 ETag：浏览器/面板重载时只拿 304，不重复下载正文。
+    const cached = await fetch(`http://127.0.0.1:${port}/api/admin/diagnostics?limit=30`,
+      {headers: adminHeaders});
+    const etag = cached.headers.get("etag");
+    assert.ok(etag && etag.length > 2, "admin response should carry an ETag");
+    assert.match(cached.headers.get("cache-control") || "", /private/);
+    const revalidated = await fetch(`http://127.0.0.1:${port}/api/admin/diagnostics?limit=30`,
+      {headers: {...adminHeaders, "if-none-match": etag}});
+    assert.equal(revalidated.status, 304);
     // kind 过滤。
     const crashes = await (await fetch(`http://127.0.0.1:${port}/api/admin/diagnostics?kind=crash`,
       {headers: adminHeaders})).json();

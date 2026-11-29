@@ -214,23 +214,49 @@ class DiagnosticStore extends RateLimitedStore {
    * @param {{summary?: boolean, kind?: string}} [options] `kind` 过滤 crash / snapshot。
    */
   list(limit = 100, options = {}) {
-    const entries = readJsonLines(this.filePath).slice(
-      -Math.max(1, Math.min(50, Number(limit) || 20))).reverse();
+    const wanted = Math.max(1, Math.min(50, Number(limit) || 20));
+    const detailsLimit = Math.max(0, Math.floor(Number(options.detailsLimit) || 0));
+    const entries = this.cachedEntries().slice(-wanted).reverse();
     const filtered = options.kind
       ? entries.filter((entry) => entry.kind === options.kind) : entries;
-    if (!options.summary) return filtered;
-    return filtered.map(({details, ...rest}) => ({
-      ...rest,
-      detailsLength: (details || "").length,
-      detailsPreview: (details || "").slice(0, 300),
-    }));
+    if (!options.summary && !detailsLimit) return filtered;
+    return filtered.map(({details, ...rest}) => {
+      const text = details || "";
+      // summary：只留长度与前 300 字（聊天窗口用）；detailsLimit：截到指定长度并标记 truncated，
+      // 管理面板列表用——30 条 × 1.2 MB 的正文是加载慢的主因（issue #199 诊断排查时实测）。
+      const preview = options.summary ? 300 : Math.min(text.length, detailsLimit);
+      return {...rest, detailsLength: text.length,
+        detailsPreview: text.slice(0, preview),
+        ...(options.summary ? {} : {details: text.slice(0, preview),
+          detailsTruncated: text.length > preview})};
+    });
+  }
+
+  /**
+   * 解析一次 jsonl、按文件 mtime + size 缓存：诊断文件可以到几十 MB，
+   * 每次 `/api/admin/diagnostics` 都整份重读会让面板加载从几十毫秒拖到几秒。
+   */
+  cachedEntries() {
+    let stat;
+    try {
+      stat = fs.statSync(this.filePath);
+    } catch (_error) {
+      this.cache = null;
+      return [];
+    }
+    if (this.cache && this.cache.mtimeMs === stat.mtimeMs && this.cache.size === stat.size) {
+      return this.cache.entries;
+    }
+    const entries = readJsonLines(this.filePath);
+    this.cache = {mtimeMs: stat.mtimeMs, size: stat.size, entries};
+    return entries;
   }
 
   /** 按 id 取一条完整记录（含 details）；id 不合法或不存在时返回 null。 */
   get(id) {
     const wanted = String(id || "").trim().toLowerCase();
     if (!/^[a-f0-9-]{36}$/.test(wanted)) return null;
-    return readJsonLines(this.filePath).find((entry) =>
+    return this.cachedEntries().find((entry) =>
       String(entry.id || "").toLowerCase() === wanted) || null;
   }
 }
