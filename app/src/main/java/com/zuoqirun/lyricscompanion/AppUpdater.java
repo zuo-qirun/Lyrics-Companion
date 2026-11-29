@@ -34,6 +34,7 @@ import java.util.Locale;
 final class AppUpdater {
     interface Listener { void onStatus(String message); }
 
+    private static final String TAG = "AppUpdater";
     private static final int CONNECT_TIMEOUT_MS = 12_000;
     private static final int READ_TIMEOUT_MS = 30_000;
     private static final String APK_MIME = "application/vnd.android.package-archive";
@@ -118,6 +119,16 @@ final class AppUpdater {
             verify(context, apk, info);
             notify(listener, "下载和 SHA-256 校验完成，正在选择单一安装器");
             Context appContext = context.getApplicationContext();
+            // 反馈里「只能下载不能安装」分不清是权限、安装器还是系统拦截，先把判定结果写进诊断。
+            DiagnosticLog.record(appContext, TAG, "update downloaded: version="
+                    + info.remoteVersionName + " code=" + info.remoteVersionCode
+                    + " bytes=" + apk.length()
+                    + " canRequestInstalls=" + InstallPermission.canInstallUpdates(appContext));
+            if (Build.VERSION.SDK_INT >= 26 && !InstallPermission.canInstallUpdates(appContext)) {
+                notify(listener, "系统未授予「安装未知应用」权限，已打开授权页；"
+                        + "授权后回来点「打开已下载的安装包」即可");
+                openInstallPermissionSettings(appContext);
+            }
             if (isPackageInstalled(appContext, SHIZUKU_PACKAGE)
                     && tryPreferredInstallerX(appContext, apk, listener)) {
                 return;
@@ -222,14 +233,60 @@ final class AppUpdater {
             intent.putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true);
             intent.putExtra(Intent.EXTRA_INSTALLER_PACKAGE_NAME, context.getPackageName());
             if (!TextUtils.isEmpty(packageName)) intent.setPackage(packageName);
-            if (!canHandleIntent(context, intent)) return false;
+            if (!canHandleIntent(context, intent)) {
+                // 部分车机 ROM 的安装器没有声明 CATEGORY_DEFAULT，查询查不到但直接发得出去，
+                // 别在「能不能查到」这一步就把安装放弃掉。
+                DiagnosticLog.record(context, TAG,
+                        "installer not queryable, trying anyway: " + label
+                                + " package=" + (packageName == null ? "<default>" : packageName));
+            }
             grantReadPermission(context, uri, intent);
             context.startActivity(intent);
             notify(listener, "已通过 " + label + " 打开安装器");
             return true;
         } catch (Throwable error) {
+            DiagnosticLog.record(context, TAG, label + " 启动失败: " + error);
             notify(listener, label + " 启动失败: " + safeMessage(error));
             return false;
+        }
+    }
+
+    /** 已下载、已校验的安装包；手动安装入口和诊断信息都用它。 */
+    static File downloadedApk(Context context) {
+        return new File(context.getCacheDir(), UPDATE_APK_NAME);
+    }
+
+    /** 更新没弹安装界面时的兜底入口：直接把手里的安装包交给系统安装器。 */
+    static void openDownloadedApk(Context context, Listener listener) {
+        File apk = downloadedApk(context);
+        if (!apk.isFile() || apk.length() <= 0L) {
+            notify(listener, "还没有下载过安装包，请先点「检查 / 立即更新」");
+            return;
+        }
+        DiagnosticLog.record(context, TAG, "manual install: " + apk.getAbsolutePath()
+                + " bytes=" + apk.length());
+        if (startExternalInstaller(context, apk, null, "系统默认安装器", listener)) return;
+        notify(listener, "系统没有可用的安装器；安装包保存在 "
+                + apk.getAbsolutePath() + "，可用文件管理器打开");
+    }
+
+    /** 「安装未知应用」授权页；车机上这一项常常藏在应用详情里，所以逐级回退。 */
+    static void openInstallPermissionSettings(Context context) {
+        try {
+            // 用字面量而不是 Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES：那个常量是 API 26 的，
+            // 直接引用会在 minSdk 19 的工程里留下 InlinedApi 告警（值本身在编译期内联）。
+            context.startActivity(new Intent("android.settings.MANAGE_UNKNOWN_APP_SOURCES",
+                    Uri.parse("package:" + context.getPackageName()))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return;
+        } catch (Throwable ignored) { }
+        try {
+            context.startActivity(new Intent(
+                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + context.getPackageName()))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (Throwable error) {
+            DiagnosticLog.record(context, TAG, "打开安装权限设置失败: " + error);
         }
     }
 

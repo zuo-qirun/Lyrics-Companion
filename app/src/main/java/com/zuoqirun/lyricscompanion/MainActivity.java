@@ -1014,6 +1014,15 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
         historyParams.leftMargin = dp(10);
         updateButtons.addView(versionHistory, historyParams);
         updateCard.addView(updateButtons);
+        // 有用户反馈「只能下载、不弹安装」：留一个手动入口，省得重新下载一遍。
+        MaterialButton openDownloadedApk = button("打开已下载的安装包", false);
+        openDownloadedApk.setOnClickListener(v -> AppUpdater.openDownloadedApk(this,
+                message -> runOnUiThread(() -> {
+                    if (updateStatus != null) updateStatus.setText(message + "\n" + localVersionText());
+                })));
+        LinearLayout.LayoutParams openApkParams = weightedButton();
+        openApkParams.topMargin = dp(10);
+        updateCard.addView(openDownloadedApk, openApkParams);
         MaterialSwitch betaChannel = toggle("加入测试版更新通道",
                 "测试版是最新构建，可能不稳定；随时可以切回正式版");
         betaChannel.setChecked(UpdateChannelRules.isBeta(AppPreferences.updateChannel(this)));
