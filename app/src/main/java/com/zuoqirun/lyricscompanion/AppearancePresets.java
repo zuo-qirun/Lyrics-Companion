@@ -35,9 +35,13 @@ final class AppearancePresets {
         AppPreferences.putDisplayInt(context, secondary, AppPreferences.KEY_OPACITY, hud ? 35 : 100);
         AppPreferences.putDisplayInt(context, secondary, AppPreferences.KEY_STYLE_LYRIC_LINES, hud ? 1 : 3);
         if (hud) {
-            AppPreferences.putDisplayBoolean(context, secondary, AppPreferences.KEY_COMPACT_SHOW_COVER, false);
+            // 封面开关现在按屏共用（issue #197），关掉会连带影响同一屏的其它样式，这里按预设意图显式写。
+            AppPreferences.putDisplayBoolean(context, secondary, AppPreferences.KEY_SHOW_COVER, false);
             AppPreferences.putDisplayBoolean(context, secondary, AppPreferences.KEY_COMPACT_SHOW_NEXT_LINE, false);
             AppPreferences.putDisplayBoolean(context, secondary, AppPreferences.KEY_COMPACT_SHOW_BARS, false);
+        } else if (preset == 1) {
+            // 「封面沉浸」必须让封面可见：套用过 HUD 预设的屏幕切到 refined 时不该只剩空位。
+            AppPreferences.putDisplayBoolean(context, secondary, AppPreferences.KEY_SHOW_COVER, true);
         }
         AppPreferences.putDisplayString(context, secondary, AppPreferences.KEY_REFINED_BACKGROUND_TYPE,
                 preset == 1 ? "blur" : "solid");

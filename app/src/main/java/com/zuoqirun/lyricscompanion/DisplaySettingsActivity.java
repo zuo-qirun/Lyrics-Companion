@@ -673,6 +673,13 @@ public final class DisplaySettingsActivity extends AppCompatActivity implements 
             artwork.addView(credits, new LinearLayout.LayoutParams(-1, -2));
         }
         boolean island = "island".equals(AppPreferences.overlayStyle(this, secondary));
+        // issue #197：封面开关做成所有面板样式共用的一套，按屏存一份；灵动岛几何不同，单独一个。
+        if (!island) {
+            addToggle(artwork, "显示封面（所有面板样式）", AppPreferences.KEY_SHOW_COVER,
+                    AppPreferences.showCover(this, secondary));
+            addHelp(artwork, text("紧凑、Refined、AMLL、PiP 与自定义布局共用；关掉后歌名 / 歌手与歌词照旧，封面区域整块收起。",
+                    12, 0xFFD7E1EE, false));
+        }
         if (island) {
             addChoice(artwork, "胶囊背景类型", AppPreferences.KEY_ISLAND_BACKGROUND,
                     new String[]{"纯色（原样）", "封面主色", "日夜底色渐变"},

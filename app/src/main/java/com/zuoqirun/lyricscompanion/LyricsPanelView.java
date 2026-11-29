@@ -2126,7 +2126,10 @@ final class LyricsPanelView extends View {
         float contentLeft = (width - contentWidth) * 0.5f;
         float bottom = clampRange(height * 0.05f, 30f * density, 60f * density);
         boolean lyricsOnly = "lyrics".equals(refinedDisplayMode);
-        boolean coverOnly = "cover".equals(refinedDisplayMode);
+        // 关掉「显示封面」时「只看封面」这一档没有内容可放，退回歌词版，免得整屏空白（issue #197）。
+        boolean coverVisible = AppPreferences.showCover(getContext(), secondary)
+                && !coverAreaHidden();
+        boolean coverOnly = "cover".equals(refinedDisplayMode) && coverVisible;
         float infoWidth = contentWidth * 0.45f;
 
         if (!lyricsOnly) {
@@ -2160,9 +2163,14 @@ final class LyricsPanelView extends View {
                                                float infoWidth, float bottom,
                                                int primaryText, int secondaryText, int accent) {
         float height = getHeight();
-        float coverSize = clampRange(getWidth() * 0.20f,
+        // 用户关掉「显示封面」或播放器没给封面又选了「隐藏封面区域」（issue #50、#197）：
+        // 这一栏只留歌名 / 歌手 / 来源，歌词区不受影响。
+        boolean hideCover = coverAreaHidden()
+                || !AppPreferences.showCover(getContext(), secondary);
+        float coverSize = hideCover ? 0f : clampRange(getWidth() * 0.20f,
                 200f * density, 500f * density) * coverScale;
-        coverSize = Math.min(coverSize, Math.max(1f, infoWidth - 70f * density));
+        coverSize = hideCover ? 0f
+                : Math.min(coverSize, Math.max(1f, infoWidth - 70f * density));
         float titleSize = clampRange(height * 0.05f,
                 45f * density, 600f * density) * titleScale;
         float metaSize = 16f * density * titleScale;
@@ -2171,14 +2179,16 @@ final class LyricsPanelView extends View {
         float artistSize = artistScalePercent < 0 ? metaSize
                 : MetadataTypeScaleMath.artistSize(titleSize, 1f, artistScalePercent);
         float metaUnit = Math.max(metaSize, artistSize);
-        float groupHeight = coverSize + 18f * density + titleSize + metaUnit * 3.0f;
+        float groupHeight = (hideCover ? 0f : coverSize + 18f * density)
+                + titleSize + metaUnit * 3.0f;
         float top = Math.max(24f * density, height - bottom - groupHeight);
         float left = contentLeft + Math.min(50f * density,
                 Math.max(0f, infoWidth - coverSize));
         coverRect.set(left, top, left + coverSize, top + coverSize);
+        if (hideCover) clearCoverRect(left, top);
         float radius = refinedRectangleCover ? Math.max(8f * density, coverSize * 0.035f)
                 : coverSize * 0.5f;
-        if (refinedCoverShadow && snapshot.albumArt != null
+        if (!hideCover && refinedCoverShadow && snapshot.albumArt != null
                 && !snapshot.albumArt.isRecycled()) {
             shadowRect.set(coverRect.left - coverSize * 0.04f,
                     coverRect.top + coverSize * 0.025f,
@@ -2191,12 +2201,14 @@ final class LyricsPanelView extends View {
             drawBitmapCrop(canvas, blurredPreview(snapshot.albumArt), shadowRect, 135);
             canvas.restoreToCount(save);
         }
-        drawCoverRotated(canvas, snapshot.albumArt, coverRect, radius,
-                mix(accent, Color.DKGRAY, 0.55f));
+        if (!hideCover) {
+            drawCoverRotated(canvas, snapshot.albumArt, coverRect, radius,
+                    mix(accent, Color.DKGRAY, 0.55f));
+        }
 
         float textLeft = contentLeft;
         float textWidth = Math.max(1f, infoWidth);
-        float y = coverRect.bottom + 18f * density + titleSize;
+        float y = coverRect.bottom + (hideCover ? 0f : 18f * density) + titleSize;
         drawingMetadata = true;
         drawRefinedText(canvas, snapshot.active ? snapshot.title : "等待音乐",
                 textLeft, y, titleSize, primaryText, textWidth,
@@ -2285,7 +2297,8 @@ final class LyricsPanelView extends View {
         drawAmllBackground(canvas, snapshot.albumArt, snapshot.playing);
         boolean vertical = width < height;
         // 无封面且选了「隐藏封面区域」：AMLL 也把封面那块收掉，文字与歌词往上顶（issue #50）。
-        boolean hideCover = coverAreaHidden();
+        boolean hideCover = coverAreaHidden()
+                || !AppPreferences.showCover(getContext(), secondary);
         if (vertical) {
             float side = width <= 480f * density ? 20f * density : 3f * 16f * density;
             float coverSize = hideCover ? 0f : (width <= 480f * density ? 4.5f : 6f)
@@ -2379,7 +2392,8 @@ final class LyricsPanelView extends View {
         float top = Math.max(pad, height * 0.075f);
         float titleSize = 16f * density * contentScale * titleScale;
         // 无封面且选了「隐藏封面区域」：封面收掉，歌名 / 歌手从列顶往下排（issue #50）。
-        boolean hideCover = coverAreaHidden();
+        boolean hideCover = coverAreaHidden()
+                || !AppPreferences.showCover(getContext(), secondary);
         float coverSize = hideCover ? 0f
                 : Math.min(158f * density * contentScale * coverScale,
                 Math.max(1f, coverCapPx));
@@ -2647,8 +2661,11 @@ final class LyricsPanelView extends View {
                 : (float) Math.sqrt(Math.max(0.01f, width * height / referenceArea));
         float pad = contentPad(Math.max(2f * density, 7f * density * responsiveScale));
         // 播放器没给封面又选了「隐藏封面区域」时，右侧那一整块留给歌词（issue #50）。
-        boolean showCover = !compactTextOnly && AppPreferences.compactShowCover(getContext(), secondary)
+        boolean showCover = !compactTextOnly && AppPreferences.showCover(getContext(), secondary)
                 && !coverAreaHidden();
+        // 歌名 / 歌手与封面拆开（issue #197）：封面关掉后这两行改排在歌词上方，而不是一起消失。
+        boolean showMetadata = !compactTextOnly
+                && AppPreferences.showMetadata(getContext(), secondary);
         boolean showBars = compactTextOnly ? AppPreferences.topLyricSpectrum(getContext())
                 && !"status".equals(AppPreferences.get(getContext()).getString(
                         AppPreferences.KEY_TOP_LYRIC_PLACEMENT, "legacy"))
@@ -2693,37 +2710,61 @@ final class LyricsPanelView extends View {
             float coverRadius = roundCover ? coverSize * 0.5f : 10f * density;
             drawCoverRotated(canvas, snapshot.albumArt, coverRect, coverRadius,
                     mix(accent, Color.DKGRAY, 0.55f));
-            if (overlayMetadata) {
+            if (overlayMetadata && showMetadata) {
                 paint.setShader(new LinearGradient(0f,
                         coverRect.bottom - metadataHeight * 1.65f, 0f, coverRect.bottom,
                         0x00000000, 0xCC000000, Shader.TileMode.CLAMP));
                 canvas.drawRoundRect(coverRect, coverRadius, coverRadius, paint);
                 paint.setShader(null);
             }
-            float titleY = overlayMetadata
-                    ? coverRect.bottom - artistSize - 5f * density
-                    : coverRect.bottom + 2f * density + titleSize;
-            float artistY = overlayMetadata
-                    ? coverRect.bottom - 3f * density
-                    : titleY + artistSize + 3f * density;
-            int metadataColor = overlayMetadata ? Color.WHITE : primaryText;
-            // 竖排时歌词在下方，歌名 / 歌手可以横向铺开，不再被封面宽度截断（issue #134）。
-            float metadataCenterX = stackedCover ? width * 0.5f : coverRect.centerX();
-            float metadataWidth = stackedCover
-                    ? Math.max(1f, width - pad * 2f) : coverRect.width();
+            if (showMetadata) {
+                float titleY = overlayMetadata
+                        ? coverRect.bottom - artistSize - 5f * density
+                        : coverRect.bottom + 2f * density + titleSize;
+                float artistY = overlayMetadata
+                        ? coverRect.bottom - 3f * density
+                        : titleY + artistSize + 3f * density;
+                int metadataColor = overlayMetadata ? Color.WHITE : primaryText;
+                // 竖排时歌词在下方，歌名 / 歌手可以横向铺开，不再被封面宽度截断（issue #134）。
+                float metadataCenterX = stackedCover ? width * 0.5f : coverRect.centerX();
+                float metadataWidth = stackedCover
+                        ? Math.max(1f, width - pad * 2f) : coverRect.width();
+                drawingMetadata = true;
+                drawRefinedText(canvas, snapshot.active ? snapshot.title : "等待音乐",
+                        metadataCenterX, titleY, titleSize, metadataColor, metadataWidth,
+                        Paint.Align.CENTER, Typeface.BOLD, 255);
+                drawRefinedText(canvas, snapshot.artist, metadataCenterX, artistY, artistSize,
+                        withAlpha(metadataColor, 200), metadataWidth, Paint.Align.CENTER,
+                        Typeface.NORMAL, 175);
+                drawingMetadata = false;
+            }
+        }
+        float metadataOnlyTop = Float.NaN;
+        if (!showCover && showMetadata) {
+            // 只要歌名 / 歌手（issue #197）：封面不占位，这两行排在内容顶部，歌词从下面起。
+            float titleSize = 10.5f * density * responsiveScale * titleScale;
+            float artistSize = MetadataTypeScaleMath.artistSize(titleSize,
+                    8.5f / 10.5f, artistScalePercent);
+            float metadataWidth = Math.max(1f, width - pad * 2f);
+            float titleY = pad + titleSize;
+            float artistY = titleY + artistSize + 3f * density;
             drawingMetadata = true;
             drawRefinedText(canvas, snapshot.active ? snapshot.title : "等待音乐",
-                    metadataCenterX, titleY, titleSize, metadataColor, metadataWidth,
-                    Paint.Align.CENTER, Typeface.BOLD, 255);
-            drawRefinedText(canvas, snapshot.artist, metadataCenterX, artistY, artistSize,
-                    withAlpha(metadataColor, 200), metadataWidth, Paint.Align.CENTER,
+                    pad, titleY, titleSize, primaryText, metadataWidth,
+                    Paint.Align.LEFT, Typeface.BOLD, 255);
+            drawRefinedText(canvas, snapshot.artist, pad, artistY, artistSize,
+                    withAlpha(primaryText, 200), metadataWidth, Paint.Align.LEFT,
                     Typeface.NORMAL, 175);
             drawingMetadata = false;
+            metadataOnlyTop = CompactMetadataLayout.lyricTop(pad,
+                    CompactMetadataLayout.blockHeight(titleSize, 3f * density, artistSize),
+                    3f * density);
         }
 
         float lyricLeft = pad;
         float lyricWidth = Math.max(1f, coverLeft - lyricLeft - 4f * density);
-        float lyricTop = showCover ? coverRect.top : pad;
+        float lyricTop = showCover ? coverRect.top
+                : Float.isNaN(metadataOnlyTop) ? pad : metadataOnlyTop;
         if (showCover && stackedCover) {
             // 竖排时歌词拿到整幅宽度，排在封面（以及封面下的歌名）下方。
             lyricWidth = Math.max(1f, width - pad * 2f);
@@ -3196,8 +3237,10 @@ final class LyricsPanelView extends View {
                                      float columnWidth, float pad, int primaryText,
                                      int secondaryText, int accent, float contentScale) {
         float height = getHeight();
-        // 无封面且选了「隐藏封面区域」：封面整块收掉，歌名 / 歌手 / 来源往上顶（issue #50）。
-        boolean hideCover = coverAreaHidden();
+        // 无封面且选了「隐藏封面区域」，或者用户直接关了「显示封面」（issue #50、#197）：
+        // 封面整块收掉，歌名 / 歌手 / 来源往上顶。
+        boolean hideCover = coverAreaHidden()
+                || !AppPreferences.showCover(getContext(), secondary);
         float coverSize = hideCover ? 0f : 138f * density * contentScale * coverScale;
         float titleSize = 22.5f * density * contentScale * titleScale;
         float metaSize = titleSize * 0.42f;
@@ -4609,7 +4652,8 @@ final class LyricsPanelView extends View {
         drawArtworkBackground(canvas, snapshot.albumArt, 0xFFE9DFD0, 0xFFB6A892, false);
         float pad = contentPad(Math.max(13f * density * contentScale, width * 0.035f));
         // 极简样式：无封面时把封面那块收掉，歌名 / 歌手直接靠左（issue #50）。
-        boolean hideCover = coverAreaHidden();
+        boolean hideCover = coverAreaHidden()
+                || !AppPreferences.showCover(getContext(), secondary);
         float coverSize = hideCover ? 0f : 70f * density * contentScale * coverScale;
         coverRect.set(pad, pad, pad + coverSize, pad + coverSize);
         RectF cover = coverRect;
@@ -4699,7 +4743,7 @@ final class LyricsPanelView extends View {
             float maxWidth = Math.max(40f * density, width - x - pad);
             switch (item.id) {
                 case LyricsLayoutConfig.COVER:
-                    if (coverAreaHidden()) break;
+                    if (coverAreaHidden() || !AppPreferences.showCover(getContext(), secondary)) break;
                     float size = 109f * density * contentScale * coverScale;
                     coverRect.set(x, y, x + size, y + size);
                     drawCoverRotated(canvas, snapshot.albumArt, coverRect,

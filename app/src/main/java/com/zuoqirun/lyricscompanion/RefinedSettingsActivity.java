@@ -67,6 +67,7 @@ public final class RefinedSettingsActivity extends AppCompatActivity implements 
                 AppPreferences.refinedProgressBottom(this, secondary));
 
         LinearLayout cover = card("封面");
+        // 「显示封面」改成所有面板样式共用的开关，放在「显示」设置的封面卡里（issue #197 的重构）。
         addChoice(cover, "水平对齐", AppPreferences.KEY_REFINED_COVER_HORIZONTAL,
                 new String[]{"居左", "居中"}, new String[]{"left", "center"},
                 AppPreferences.refinedCoverHorizontal(this, secondary));

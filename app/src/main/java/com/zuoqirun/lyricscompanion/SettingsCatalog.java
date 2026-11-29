@@ -27,7 +27,7 @@ final class SettingsCatalog {
         if (AppPreferences.KEY_COMPACT_PANEL_WIDTH_DP.equals(key)
                 || AppPreferences.KEY_COMPACT_PANEL_HEIGHT_DP.equals(key)
                 || AppPreferences.KEY_COMPACT_SHOW_NEXT_LINE.equals(key)
-                || AppPreferences.KEY_COMPACT_SHOW_COVER.equals(key)) return "本屏 · 紧凑样式";
+                || AppPreferences.KEY_SHOW_METADATA.equals(key)) return "本屏 · 紧凑样式";
         if (AppPreferences.KEY_AMLL_PANEL_WIDTH_DP.equals(key)
                 || AppPreferences.KEY_AMLL_PANEL_HEIGHT_DP.equals(key)) return "本屏 · AMLL 样式";
         if (AppPreferences.KEY_PANEL_WIDTH_DP.equals(key)

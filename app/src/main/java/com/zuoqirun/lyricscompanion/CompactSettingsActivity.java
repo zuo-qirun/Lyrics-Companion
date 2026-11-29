@@ -60,8 +60,10 @@ public final class CompactSettingsActivity extends AppCompatActivity implements 
         addToggle(content, "显示歌词翻译（替代下一句）",
                 AppPreferences.KEY_REFINED_SHOW_TRANSLATION,
                 AppPreferences.refinedShowTranslation(this, secondary));
-        addToggle(content, "显示封面、歌名和歌手", AppPreferences.KEY_COMPACT_SHOW_COVER,
-                AppPreferences.compactShowCover(this, secondary));
+        // issue #197：封面开关与 Refined / AMLL / 自定义布局共用一套（在「显示」设置的封面卡里），
+        // 这里只保留紧凑样式独有的「歌名与歌手」。
+        addToggle(content, "显示歌名与歌手", AppPreferences.KEY_SHOW_METADATA,
+                AppPreferences.showMetadata(this, secondary));
         navigation.addSection(content, SettingsCatalog.Category.COMMON, "歌词内容");
 
         LinearLayout spectrum = card("底部律动");

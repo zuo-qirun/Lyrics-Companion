@@ -213,6 +213,17 @@ final class AppPreferences {
     static final String KEY_STARFIELD_STILL = "starfield_still";
     /** 星空渲染帧率（fps）：调低省电，调高更顺（issue #59）。 */
     static final String KEY_STARFIELD_FPS = "starfield_fps";
+    /**
+     * 画不画封面（issue #197）：紧凑 / Refined / AMLL / 自定义布局共用一套开关，按屏存一份。
+     *
+     * <p>改动前紧凑与 Refined 各有一个自己的键，旧值（{@link #KEY_COMPACT_SHOW_COVER}）只作
+     * 只读回退，见 {@link #showCover(Context, boolean)}。
+     */
+    static final String KEY_SHOW_COVER = "show_cover";
+    /** 显示歌名与歌手（issue #197）：与封面拆开，可以只关封面。 */
+    static final String KEY_SHOW_METADATA = "show_metadata";
+    /** 旧版紧凑样式的封面开关：已随正式版发布，只读回退，写入一律走 {@link #KEY_SHOW_COVER}。 */
+    @Deprecated
     static final String KEY_COMPACT_SHOW_COVER = "compact_show_cover";
     static final String KEY_COMPACT_SHOW_BARS = "compact_show_bars";
     static final String KEY_COMPACT_SHOW_NEXT_LINE = "compact_show_next_line";
@@ -667,6 +678,28 @@ final class AppPreferences {
         SharedPreferences shared = get(context);
         if (shared != slot && shared.contains(scoped)) return shared.getBoolean(scoped, fallback);
         return shared.getBoolean(key, fallback);
+    }
+
+    /**
+     * 与 {@link #displayBoolean} 同样的查找顺序，但「从未设置过」返回 {@code null}。
+     *
+     * <p>共用开关要靠它区分「用户明确关掉了」和「这个键还没出现过」，才能决定是否回退到旧键。
+     */
+    private static Boolean displayBooleanOrNull(Context context, boolean secondary, String key) {
+        SharedPreferences slot = displaySlotStore(context, secondary);
+        String style = displayStyle(context, secondary);
+        if (isStyleScopedKey(key, style)) {
+            String styled = styleScopedKey(key, secondary, style);
+            if (slot.contains(styled)) return slot.getBoolean(styled, false);
+            SharedPreferences shared = get(context);
+            if (shared != slot && shared.contains(styled)) return shared.getBoolean(styled, false);
+            if (FoliaModeCatalog.isOriginalStyle(style)) return null;
+        }
+        String scoped = displayKey(key, secondary);
+        if (slot.contains(scoped)) return slot.getBoolean(scoped, false);
+        SharedPreferences shared = get(context);
+        if (shared != slot && shared.contains(scoped)) return shared.getBoolean(scoped, false);
+        return shared.contains(key) ? shared.getBoolean(key, false) : null;
     }
 
     static String displayString(Context context, boolean secondary, String key, String fallback) {
@@ -1960,8 +1993,35 @@ final class AppPreferences {
         return displayBoolean(context, secondary, KEY_REFINED_LYRIC_GLOW, true);
     }
 
-    static boolean compactShowCover(Context context, boolean secondary) {
-        return displayBoolean(context, secondary, KEY_COMPACT_SHOW_COVER, true);
+    /**
+     * 画不画封面（issue #197）：紧凑 / Refined / AMLL / 自定义布局共用，按屏存一份。
+     *
+     * <p>没设过新键时回退到旧版紧凑样式的封面开关，升级用户观感不变。
+     */
+    static boolean showCover(Context context) { return showCover(context, false); }
+
+    static boolean showCover(Context context, boolean secondary) {
+        return PanelSwitchDefaults.resolve(
+                displayBooleanOrNull(context, secondary, KEY_SHOW_COVER),
+                displayBooleanOrNull(context, secondary, KEY_COMPACT_SHOW_COVER),
+                true);
+    }
+
+    /**
+     * 是否画歌名与歌手（issue #197）。
+     *
+     * <p>这个键是后来才从「显示封面、歌名和歌手」里拆出来的：没单独设过时默认显示，只有老用户
+     * 把合并开关（{@link #KEY_COMPACT_SHOW_COVER}）关掉过才跟着关。这样新用户关封面不会连带
+     * 把歌名歌手一起关掉，升级用户又不会突然多出一行字。
+     */
+    static boolean showMetadata(Context context) { return showMetadata(context, false); }
+
+    static boolean showMetadata(Context context, boolean secondary) {
+        return PanelSwitchDefaults.resolve(
+                displayBooleanOrNull(context, secondary, KEY_SHOW_METADATA),
+                null,
+                PanelSwitchDefaults.metadataFallback(
+                        displayBooleanOrNull(context, secondary, KEY_COMPACT_SHOW_COVER)));
     }
 
     static boolean compactShowBars(Context context, boolean secondary) {
