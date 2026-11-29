@@ -210,8 +210,7 @@ final class ModernMediaSessionReader implements MusicSessionReader {
                 MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE);
         String album = firstNonEmpty(metadata, MediaMetadata.METADATA_KEY_ALBUM);
         String mediaId = firstNonEmpty(metadata, MediaMetadata.METADATA_KEY_MEDIA_ID);
-        Bitmap art = firstBitmap(metadata, MediaMetadata.METADATA_KEY_ALBUM_ART,
-                MediaMetadata.METADATA_KEY_ART, MediaMetadata.METADATA_KEY_DISPLAY_ICON);
+        Bitmap art = coverBitmap(metadata);
         String artUri = firstNonEmpty(metadata, MediaMetadata.METADATA_KEY_ALBUM_ART_URI,
                 MediaMetadata.METADATA_KEY_ART_URI, MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI);
         String mediaUri = firstNonEmpty(metadata, MediaMetadata.METADATA_KEY_MEDIA_URI);
@@ -266,6 +265,40 @@ final class ModernMediaSessionReader implements MusicSessionReader {
             if (bitmap != null) return bitmap;
         }
         return null;
+    }
+
+    /**
+     * 取出可以当专辑封面用的图（issue #199）。
+     *
+     * <p>{@code DISPLAY_ICON} 是会话小图标：不少车机播放器（酷我车机版）切歌后只更新它，
+     * 尺寸很小、内容还是纯黑。它被画进圆形封面区就是黑方块，而且 {@code albumArt != null}
+     * 会让联网兜底不再触发。所以：{@code ALBUM_ART}/{@code ART} 只要不是纯色块就收下；
+     * {@code DISPLAY_ICON} 额外要求边长足够，否则当作没有封面。
+     */
+    private static Bitmap coverBitmap(MediaMetadata metadata) {
+        Bitmap primary = firstBitmap(metadata, MediaMetadata.METADATA_KEY_ALBUM_ART,
+                MediaMetadata.METADATA_KEY_ART);
+        if (primary != null && !isPlaceholderArt(primary)) return primary;
+        Bitmap icon = firstBitmap(metadata, MediaMetadata.METADATA_KEY_DISPLAY_ICON);
+        if (icon != null
+                && AlbumArtQualityRules.usableSize(icon.getWidth(), icon.getHeight())
+                && !isPlaceholderArt(icon)) {
+            return icon;
+        }
+        return null;
+    }
+
+    /** 缩到 6×6 采样，判它是不是纯黑/单色块。取不到像素时按"可用"处理，避免误伤。 */
+    private static boolean isPlaceholderArt(Bitmap bitmap) {
+        try {
+            Bitmap small = Bitmap.createScaledBitmap(bitmap, 6, 6, true);
+            int[] pixels = new int[36];
+            small.getPixels(pixels, 0, 6, 0, 0, 6, 6);
+            if (small != bitmap) small.recycle();
+            return !AlbumArtQualityRules.usablePixels(pixels);
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private static boolean sameSession(MediaController left, MediaController right) {

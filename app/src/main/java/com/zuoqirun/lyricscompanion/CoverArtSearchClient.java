@@ -1,5 +1,8 @@
 package com.zuoqirun.lyricscompanion;
 
+import android.content.Context;
+import android.os.SystemClock;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -7,16 +10,39 @@ import org.json.JSONObject;
 final class CoverArtSearchClient {
     private CoverArtSearchClient() { }
 
-    static String find(String title, String artist, long durationMs) {
+    static String find(Context context, String title, String artist, long durationMs) {
+        long startedAt = SystemClock.elapsedRealtime();
+        String qq = "";
         try {
-            String qq = findOnQq(title, artist, durationMs);
-            if (!qq.isEmpty()) return qq;
-        } catch (Throwable ignored) { }
+            qq = findOnQq(title, artist, durationMs);
+        } catch (Throwable error) {
+            DiagnosticLog.record(context, "AlbumArt", "qq cover search failed after "
+                    + (SystemClock.elapsedRealtime() - startedAt) + "ms error="
+                    + error.getClass().getSimpleName() + ": " + safeMessage(error));
+        }
+        if (!qq.isEmpty()) {
+            DiagnosticLog.record(context, "AlbumArt", "qq cover search hit elapsedMs="
+                    + (SystemClock.elapsedRealtime() - startedAt));
+            return qq;
+        }
+        long kugouStartedAt = SystemClock.elapsedRealtime();
         try {
-            return findOnKugou(title, artist, durationMs);
-        } catch (Throwable ignored) {
+            String kugou = findOnKugou(title, artist, durationMs);
+            DiagnosticLog.record(context, "AlbumArt", "kugou cover search hit="
+                    + !kugou.isEmpty() + " elapsedMs="
+                    + (SystemClock.elapsedRealtime() - kugouStartedAt));
+            return kugou;
+        } catch (Throwable error) {
+            DiagnosticLog.record(context, "AlbumArt", "kugou cover search failed after "
+                    + (SystemClock.elapsedRealtime() - kugouStartedAt) + "ms error="
+                    + error.getClass().getSimpleName() + ": " + safeMessage(error));
             return "";
         }
+    }
+
+    private static String safeMessage(Throwable error) {
+        String message = error.getMessage();
+        return message == null ? "" : message;
     }
 
     private static String findOnQq(String title, String artist, long durationMs) throws Exception {

@@ -39,6 +39,20 @@ final class MusicStateStore {
     private static String failedAlbumArtUri = "";
     private static long albumArtRetryAtElapsedMs;
     private static int albumArtFailureCount;
+    /**
+     * 最近几张有效封面，按曲目身份缓存（issue #199）。
+     *
+     * <p>酷我车机版切歌时先给文字、Bitmap 晚一两帧才到，而同一首歌的元数据修订又会把
+     * {@code changed} 翻成 true；以前每次都把封面清成 null，观感就是「封面出来一秒又变黑」。
+     * 这里按曲目键留住已拿到的图，切歌先复用、新图到达再替换。
+     */
+    private static final java.util.LinkedHashMap<String, Bitmap> ALBUM_ART_CACHE =
+            new java.util.LinkedHashMap<String, Bitmap>(8, 0.75f, true) {
+                @Override protected boolean removeEldestEntry(
+                        java.util.Map.Entry<String, Bitmap> eldest) {
+                    return size() > ALBUM_ART_CACHE_SIZE;
+                }
+            };
     private static long durationMs = -1L;
     private static long basePositionMs;
     private static long lastReportedPositionMs = -1L;
@@ -273,6 +287,10 @@ final class MusicStateStore {
                     newDuration, newMediaId, selectedCatalog, playerCatalogFallback);
             boolean identityChanged = !TextUtils.equals(trackKey, newTrackKey);
             boolean changed = identityChanged || !samePublisher;
+            // 封面要不要跟着换，看的是曲目本身有没有换，而不是 trackKey 抖没抖（issue #199）。
+            String previousTitle = title;
+            String previousArtist = artist;
+            String previousCatalogId = TrackIdentityRules.catalogTrackId(source, mediaId);
             long estimatedPosition = currentPositionLocked();
             boolean rawPositionChanged = hasMeaningfulPositionChange(lastReportedPositionMs,
                     newPosition);
@@ -378,7 +396,10 @@ final class MusicStateStore {
             title = safe(newTitle);
             artist = safe(newArtist);
             album = safe(newAlbum);
-            if (newAlbumArt != null) albumArt = newAlbumArt;
+            if (newAlbumArt != null) {
+                albumArt = newAlbumArt;
+                rememberAlbumArtLocked(newTrackKey, newAlbumArt);
+            }
             albumArtUri = safe(newAlbumArtUri);
             mediaUri = safe(newMediaUri);
             durationMs = newDuration > 0L ? newDuration : -1L;
@@ -396,7 +417,26 @@ final class MusicStateStore {
                 lyricLoadFinished = false;
                 lyricSourceName = "";
                 liveSessionLyric = "";
-                if (newAlbumArt == null) albumArt = null;
+                if (newAlbumArt == null) {
+                    // 同一首歌只是元数据在细化（或进程刚重启、曲目身份还没稳定）时保留已拿到的封面：
+                    // 以前这里无条件清空，车机上就是「封面出来一秒又变黑」（issue #199）。
+                    boolean differentTrack = TrackIdentityRules.isDifferentTrackMetadata(
+                            previousTitle, newTitle, previousArtist, newArtist,
+                            previousCatalogId, incomingCatalogId);
+                    Bitmap remembered = cachedAlbumArtLocked(newTrackKey);
+                    if (remembered != null) {
+                        albumArt = remembered;
+                    } else if (differentTrack) {
+                        albumArt = null;
+                    }
+                    if (albumArt != null) {
+                        DiagnosticLog.record(context, "AlbumArt", "kept cover on change:"
+                                + " differentTrack=" + differentTrack
+                                + " fromCache=" + (remembered != null)
+                                + " cached=" + ALBUM_ART_CACHE.size()
+                                + " title=" + newTitle + " mediaId=" + newMediaId);
+                    }
+                }
                 loadingAlbumArtUri = "";
                 resetAlbumArtRetryLocked();
                 generationToLoad = ++trackGeneration;
@@ -482,7 +522,7 @@ final class MusicStateStore {
                     newMediaId, newMediaUri,
                     matchTitle, matchArtist, newAlbum, newDuration, selectedCatalog,
                     playerCatalogFallback, forcedPlayerCatalog);
-            if (newAlbumArt == null && TextUtils.isEmpty(newAlbumArtUri)) {
+            if (newAlbumArt == null && TextUtils.isEmpty(newAlbumArtUri) && albumArt == null) {
                 scheduleCatalogAlbumArtLoad(generationToLoad, newTitle, newArtist, newDuration);
             }
         }
@@ -981,6 +1021,10 @@ final class MusicStateStore {
     /** 封面加载失败后再次调度的最短间隔：连续失败按 15s、30s、60s… 退避到 5 分钟（issue #199）。 */
     private static final long ALBUM_ART_RETRY_BASE_MS = 15_000L;
     private static final long ALBUM_ART_RETRY_MAX_MS = 5L * 60_000L;
+    /** 曲目封面缓存条数：够覆盖「切歌→切回」，又不至于在低配车机上占太多内存（issue #199）。 */
+    private static final int ALBUM_ART_CACHE_SIZE = 3;
+    /** 超过这个大小的封面不进缓存：低配档的图片缓存上限本来就只有 1 MiB。 */
+    private static final int ALBUM_ART_CACHE_MAX_BYTES = 384 * 1024;
 
     private static boolean albumArtRetryAllowedLocked(String address, long now) {
         return !TextUtils.equals(address, failedAlbumArtUri) || now >= albumArtRetryAtElapsedMs;
@@ -990,6 +1034,17 @@ final class MusicStateStore {
         failedAlbumArtUri = "";
         albumArtRetryAtElapsedMs = 0L;
         albumArtFailureCount = 0;
+    }
+
+    /** 记住这张图属于哪个曲目：切歌/复用/重启后同一首歌还能立刻显示封面（issue #199）。 */
+    private static void rememberAlbumArtLocked(String key, Bitmap art) {
+        if (art == null || TextUtils.isEmpty(key)) return;
+        if (art.getByteCount() > ALBUM_ART_CACHE_MAX_BYTES) return;
+        ALBUM_ART_CACHE.put(key, art);
+    }
+
+    private static Bitmap cachedAlbumArtLocked(String key) {
+        return TextUtils.isEmpty(key) ? null : ALBUM_ART_CACHE.get(key);
     }
 
     private static void noteAlbumArtFailureLocked(String address) {
@@ -1022,6 +1077,7 @@ final class MusicStateStore {
                 resetAlbumArtRetryLocked();
                 if (generation == trackGeneration && TextUtils.equals(address, albumArtUri)) {
                     albumArt = loaded;
+                    rememberAlbumArtLocked(trackKey, loaded);
                 }
             }
         });
@@ -1031,13 +1087,24 @@ final class MusicStateStore {
                                                      String requestedArtist,
                                                      long requestedDuration) {
         ART_EXECUTOR.execute(() -> {
-            String address = CoverArtSearchClient.find(requestedTitle, requestedArtist,
+            long startedAt = SystemClock.elapsedRealtime();
+            String address = CoverArtSearchClient.find(appContext, requestedTitle, requestedArtist,
                     requestedDuration);
+            DiagnosticLog.record(appContext, "AlbumArt", "catalog search title=" + requestedTitle
+                    + " artist=" + requestedArtist + " found=" + !TextUtils.isEmpty(address)
+                    + " elapsedMs=" + (SystemClock.elapsedRealtime() - startedAt));
             if (TextUtils.isEmpty(address)) return;
             Bitmap loaded = AlbumArtLoader.load(appContext, address);
-            if (loaded == null) return;
+            if (loaded == null) {
+                DiagnosticLog.record(appContext, "AlbumArt", "catalog cover decode failed address="
+                        + address);
+                return;
+            }
             synchronized (LOCK) {
-                if (generation == trackGeneration && albumArt == null) albumArt = loaded;
+                if (generation == trackGeneration && albumArt == null) {
+                    albumArt = loaded;
+                    rememberAlbumArtLocked(trackKey, loaded);
+                }
             }
         });
     }
