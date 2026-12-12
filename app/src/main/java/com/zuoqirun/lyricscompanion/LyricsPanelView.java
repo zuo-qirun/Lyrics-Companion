@@ -1805,10 +1805,10 @@ final class LyricsPanelView extends View {
         float coverSize = IslandLayoutMath.coverSizePx(capsuleHeight);
         float centerY = top + capsuleHeight * 0.5f;
 
-        // 胶囊底：默认半透明深色玻璃；用户设了背景色 / 不透明度时按设置来。
+        // 胶囊底：默认纯黑玻璃（issue #220）；用户设了背景色 / 不透明度时按设置来。
         int configured = configuredBackgroundColor();
         int capsuleColor = configured != 0 ? withAlpha(configured, Math.round(opacity * 2.55f))
-                : withAlpha(0xFF1A2130, CoverFadeLayout.capsuleAlpha(snapshot.active, opacity));
+                : withAlpha(0xFF000000, CoverFadeLayout.capsuleAlpha(opacity));
         if ("artwork".equals(islandBackground) && !frameAlbumArtMissing) {
             capsuleColor = withAlpha(mix(palette[0], Color.BLACK, 0.55f), Math.round(opacity * 2.55f));
         }
@@ -1818,7 +1818,7 @@ final class LyricsPanelView extends View {
             paint.setColor(capsuleColor);
             if ("gradient".equals(islandBackground)) {
                 int base = configured != 0 ? configured
-                        : lyricEnvironmentUsesLightColors() ? 0xFFF3F7FC : 0xFF1A2130;
+                        : lyricEnvironmentUsesLightColors() ? 0xFFF3F7FC : 0xFF000000;
                 int start = withAlpha(mix(base, Color.WHITE, 0.10f), Math.round(opacity * 2.55f));
                 int end = withAlpha(mix(base, Color.BLACK, 0.16f), Math.round(opacity * 2.55f));
                 if (islandGradient == null || islandGradientTop != top

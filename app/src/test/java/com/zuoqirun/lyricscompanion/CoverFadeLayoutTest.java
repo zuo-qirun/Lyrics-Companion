@@ -11,13 +11,13 @@ public class CoverFadeLayoutTest {
         assertEquals(0f, CoverFadeLayout.fadeStart(200f, 40, 40), 0.001f);
     }
 
-    @Test public void capsuleOpacityWorksWithoutACustomColor() {
-        assertEquals(0, CoverFadeLayout.capsuleAlpha(true, 0));
-        assertEquals(0, CoverFadeLayout.capsuleAlpha(false, -1));
-        assertEquals(217, CoverFadeLayout.capsuleAlpha(true, 100));
-        assertEquals(166, CoverFadeLayout.capsuleAlpha(false, 100));
-        assertEquals(109, CoverFadeLayout.capsuleAlpha(true, 50));
-        assertEquals(217, CoverFadeLayout.capsuleAlpha(true, 150));
+    @Test public void capsuleOpacityReachesFullyOpaqueWithoutACustomColor() {
+        // issue #220：100% 必须真的不透明；旧实现封顶在 217/166，滑杆拉满仍像半透明。
+        assertEquals(0, CoverFadeLayout.capsuleAlpha(0));
+        assertEquals(0, CoverFadeLayout.capsuleAlpha(-1));
+        assertEquals(255, CoverFadeLayout.capsuleAlpha(100));
+        assertEquals(128, CoverFadeLayout.capsuleAlpha(50));
+        assertEquals(255, CoverFadeLayout.capsuleAlpha(150));
     }
 
     @Test public void titleAndSevenTranslatedRowsFitWithinThePurePanel() {

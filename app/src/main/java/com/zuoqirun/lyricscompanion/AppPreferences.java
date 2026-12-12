@@ -1110,6 +1110,8 @@ final class AppPreferences {
 
     static int minimumPanelWidthDp(Context context, boolean secondary) {
         String style = overlayStyle(context, secondary);
+        // 灵动岛可以更窄：矮胶囊里本来只放封面 + 单行歌词，宽一点只是多露几个字（issue #221）。
+        if ("island".equals(style)) return 180;
         return "compact".equals(style) ? 220 : "amll".equals(style) ? 360 : 240;
     }
 
