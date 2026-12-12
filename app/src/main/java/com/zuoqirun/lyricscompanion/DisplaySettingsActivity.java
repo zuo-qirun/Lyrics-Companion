@@ -28,6 +28,8 @@ import com.google.android.material.shape.MaterialShapeDrawable;
 @SuppressLint("SetTextI18n")
 public final class DisplaySettingsActivity extends AppCompatActivity implements DisplaySlotHost {
     static final String EXTRA_SECONDARY = "secondary";
+    /** SAF picker for the hand-picked artist portrait; any value works. */
+    private static final int REQUEST_USER_PORTRAIT = 0x51A1;
 
     private boolean secondary;
     /** Which screen this page edits: 0 = 主屏, 1 = 副屏, 2+ = an extra screen. */
@@ -35,6 +37,8 @@ public final class DisplaySettingsActivity extends AppCompatActivity implements 
     private LyricsPanelView preview;
     private SettingsNavigator navigation;
     private boolean returningFromDetails;
+    /** Artist owning the portrait picker result; survives the picker leaving the activity. */
+    private String portraitArtist = "";
 
     @Override public SharedPreferences displaySlotPreferences() {
         return DisplaySlotContext.preferencesFor(this, displaySlot);
@@ -656,11 +660,45 @@ public final class DisplaySettingsActivity extends AppCompatActivity implements 
             addHelp(artwork, text("开启后向 Wikidata / Wikimedia Commons 查询歌手名，最多轮播 6 张公开图片；"
                     + "本地缓存 7 天、总量最多 32 MiB，弱网或身份不明确时沿用专辑封面。"
                     + "低配车机只显示首张。图片各自的作者和许可见下方来源，不适用本项目代码许可。", 12, 0xFF8392A8, false));
+            String playingArtist = MusicStateStore.snapshot(0).artist.trim();
+            MaterialButton uploadPortrait = new MaterialButton(this);
+            uploadPortrait.setText("上传这位歌手的写真");
+            uploadPortrait.setTextSize(13f);
+            uploadPortrait.setTextColor(0xFFF1F5FA);
+            uploadPortrait.setAllCaps(false);
+            uploadPortrait.setCornerRadius(dp(15));
+            uploadPortrait.setBackgroundTintList(
+                    android.content.res.ColorStateList.valueOf(0xFF25364D));
+            uploadPortrait.setOnClickListener(v -> pickPortrait());
+            LinearLayout.LayoutParams uploadPortraitParams =
+                    new LinearLayout.LayoutParams(-1, dp(48));
+            uploadPortraitParams.topMargin = dp(8);
+            artwork.addView(uploadPortrait, uploadPortraitParams);
+            addHelp(artwork, text("上传的图片按歌手名匹配（大小写、首尾空格不影响），只在本机使用，两个屏幕共用；"
+                    + "同一歌手再次上传会替换旧图，未上传时继续用上面的 Wikimedia 图库。", 12, 0xFF8392A8, false));
+            if (!playingArtist.isEmpty() && UserPortraitStore.has(this, playingArtist)) {
+                MaterialButton clearPortrait = new MaterialButton(this);
+                clearPortrait.setText("清除上传的写真");
+                clearPortrait.setTextSize(13f);
+                clearPortrait.setTextColor(0xFFF2A6B0);
+                clearPortrait.setAllCaps(false);
+                clearPortrait.setCornerRadius(dp(15));
+                clearPortrait.setBackgroundTintList(
+                        android.content.res.ColorStateList.valueOf(0xFF25364D));
+                clearPortrait.setOnClickListener(v -> confirmClearPortrait(playingArtist));
+                LinearLayout.LayoutParams clearPortraitParams =
+                        new LinearLayout.LayoutParams(-1, dp(48));
+                clearPortraitParams.topMargin = dp(8);
+                artwork.addView(clearPortrait, clearPortraitParams);
+            }
             MaterialButton credits = new MaterialButton(this);
             credits.setText("写真来源与许可");
             credits.setOnClickListener(v -> {
-                java.util.List<ArtistPortraitRepository.Photo> photos = ArtistPortraitRepository.cachedPhotos(
+                java.util.List<ArtistPortraitRepository.Photo> cached = ArtistPortraitRepository.cachedPhotos(
                         MusicStateStore.snapshot(0).artist);
+                // Uploaded pictures are the user's own; only the Wikimedia entries need attribution.
+                java.util.List<ArtistPortraitRepository.Photo> photos = new java.util.ArrayList<>();
+                for (ArtistPortraitRepository.Photo photo : cached) if (!photo.uploaded()) photos.add(photo);
                 if (photos.isEmpty()) { SafeToast.show(this, "暂无写真来源，请开启写真并播放有歌手信息的歌曲后重试", Toast.LENGTH_LONG); return; }
                 String[] labels = new String[photos.size()];
                 for (int i = 0; i < labels.length; i++) labels[i] = (i + 1) + ". " + photos.get(i).credit;
@@ -860,6 +898,73 @@ public final class DisplaySettingsActivity extends AppCompatActivity implements 
     private void openDetails(Intent intent) {
         returningFromDetails = true;
         startActivity(intent);
+    }
+
+    /**
+     * Opens the system picker for a hand-picked portrait of whatever artist is playing right now.
+     *
+     * <p>ACTION_OPEN_DOCUMENT keeps the picker inside the system UI and needs no storage
+     * permission; older units without a documents provider fall back to ACTION_GET_CONTENT.
+     */
+    private void pickPortrait() {
+        String artist = MusicStateStore.snapshot(0).artist.trim();
+        if (artist.isEmpty()) {
+            SafeToast.show(this, "先播放一首带歌手信息的歌，再回来上传写真", Toast.LENGTH_LONG);
+            return;
+        }
+        portraitArtist = artist;
+        Intent document = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("image/*");
+        try {
+            startActivityForResult(document, REQUEST_USER_PORTRAIT);
+            return;
+        } catch (android.content.ActivityNotFoundException ignored) { }
+        Intent legacy = new Intent(Intent.ACTION_GET_CONTENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("image/*");
+        try {
+            startActivityForResult(legacy, REQUEST_USER_PORTRAIT);
+        } catch (android.content.ActivityNotFoundException missing) {
+            SafeToast.show(this, "没有找到可用的图片选择器", Toast.LENGTH_LONG);
+        }
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_USER_PORTRAIT || resultCode != RESULT_OK || data == null
+                || data.getData() == null || portraitArtist.isEmpty()) return;
+        final android.net.Uri source = data.getData();
+        final String artist = portraitArtist;
+        SafeToast.show(this, "正在保存写真…", Toast.LENGTH_SHORT);
+        new Thread(() -> {
+            boolean saved = false;
+            try (java.io.InputStream input = getContentResolver().openInputStream(source)) {
+                saved = UserPortraitStore.save(this, artist, input);
+            } catch (Exception ignored) { }
+            final boolean copied = saved;
+            runOnUiThread(() -> {
+                if (isFinishing()) return;
+                SafeToast.show(this, copied
+                        ? "已保存「" + artist + "」的写真"
+                        : "保存失败：图片过大、格式不支持或复制中断", Toast.LENGTH_LONG);
+                // The card owns a "clear" button that only exists once a picture is stored.
+                if (copied) recreate();
+            });
+        }, "user-portrait").start();
+    }
+
+    private void confirmClearPortrait(String artist) {
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("清除上传的写真？")
+                .setMessage("清除后会回退到 Wikimedia 公共图库的写真。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("清除", (dialog, which) -> {
+                    UserPortraitStore.clear(this, artist);
+                    SafeToast.show(this, "已清除上传的写真", Toast.LENGTH_SHORT);
+                    recreate();
+                })
+                .show();
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
