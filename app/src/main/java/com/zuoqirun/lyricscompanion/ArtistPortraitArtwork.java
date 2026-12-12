@@ -44,7 +44,12 @@ final class ArtistPortraitArtwork {
         if (snapshot.playing) carouselElapsed += Math.max(0L, Math.min(1000L, now - lastFrame));
         lastFrame = now;
         List<ArtistPortraitRepository.Photo> photos = ArtistPortraitRepository.find(preferences, artist);
-        if (photos.isEmpty()) return snapshot;
+        if (photos.isEmpty()) {
+            // A cleared upload must disappear right away instead of staying on screen until the
+            // next track: with no candidate left, fall back to the album cover.
+            if (front != null) clear();
+            return snapshot;
+        }
         boolean low = AppPreferences.lowResourceMode(preferences);
         long interval = Math.max(5, Math.min(60, AppPreferences.displayInt(preferences, secondary, ArtistPortraitRepository.INTERVAL, 10))) * 1000L;
         int index = low ? 0 : (int) (carouselElapsed / interval % photos.size());

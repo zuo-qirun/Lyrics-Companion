@@ -41,7 +41,20 @@ final class ArtistPortraitRepository {
 
     static final class Photo {
         final String url, page, credit;
-        Photo(String url, String page, String credit) { this.url = url; this.page = page; this.credit = credit; }
+        /** Set for a picture the user uploaded; Wikimedia photos leave this null. */
+        final File local;
+        Photo(String url, String page, String credit) { this(url, page, credit, null); }
+        private Photo(String url, String page, String credit, File local) {
+            this.url = url; this.page = page; this.credit = credit; this.local = local;
+        }
+        /**
+         * A user upload, versioned by its timestamp: replacing the file must change the URL so the
+         * per-panel request guard and the loader's address-keyed cache both pick up the new image.
+         */
+        Photo(File local) {
+            this("user:" + local.getAbsolutePath() + "@" + local.lastModified(), "", "", local);
+        }
+        boolean uploaded() { return local != null; }
     }
     private static final class Result {
         final List<Photo> photos;
@@ -50,6 +63,12 @@ final class ArtistPortraitRepository {
     }
 
     static synchronized List<Photo> find(Context context, String artist) {
+        // A hand-picked portrait wins over the public gallery: the user already answered "who is
+        // this", so don't mix stranger photos into the rotation.
+        File uploaded = UserPortraitStore.fileFor(context, artist);
+        if (uploaded != null && uploaded.isFile() && uploaded.length() > 0) {
+            return java.util.Collections.singletonList(new Photo(uploaded));
+        }
         Result result = CACHE.get(artist);
         if (result != null && result.until > System.currentTimeMillis()) return result.photos;
         if (!PENDING.add(artist)) return java.util.Collections.emptyList();
@@ -71,6 +90,11 @@ final class ArtistPortraitRepository {
     static synchronized List<Photo> cachedPhotos(String artist) {
         Result result = CACHE.get(artist);
         return result == null ? java.util.Collections.emptyList() : result.photos;
+    }
+
+    /** Drops the remembered gallery for an artist after the user uploads or clears a portrait. */
+    static synchronized void invalidate(String artist) {
+        CACHE.remove(artist);
     }
 
     static boolean matches(String artist, JSONObject entity) {
@@ -199,6 +223,13 @@ final class ArtistPortraitRepository {
     }
 
     static Bitmap loadImage(Context context, Photo photo) throws Exception {
+        if (photo.local != null) {
+            if (!photo.local.isFile()) return null;
+            // Versioned address: the loader caches decoded bitmaps by address, so a replaced
+            // upload must not hit the previous picture.
+            return AlbumArtLoader.load(context,
+                    Uri.fromFile(photo.local) + "?v=" + photo.local.lastModified());
+        }
         File file = new File(directory(context), hash(photo.url) + ".img");
         if (!file.isFile() || System.currentTimeMillis() - file.lastModified() >= WEEK) {
             byte[] bytes = download(photo.url, 2 * 1024 * 1024);

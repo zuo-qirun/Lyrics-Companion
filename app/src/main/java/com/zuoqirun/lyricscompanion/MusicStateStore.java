@@ -167,9 +167,9 @@ final class MusicStateStore {
         boolean playerCatalogFallback = AppPreferences.playerCatalogFallback(context);
         long generationToLoad = -1L;
         long generationForAlbumArt = -1L;
-        // 实际用于匹配的 title/artist：命中用户确认过的修正时与显示值不同（spec §2）。
-        String matchTitle = newTitle;
-        String matchArtist = newArtist;
+        // 实际用于匹配的 title/artist：要等保护规则改写完 newTitle/newArtist 之后才确定，命中用户
+        // 确认过的修正时再与显示值不同（spec §2、issue #211）。
+        MatchIdentity matchIdentity;
         boolean trackChangedForLog = false;
         boolean playbackChangedForLog = false;
         String playbackStateForLog = "";
@@ -275,16 +275,20 @@ final class MusicStateStore {
                 if (TextUtils.isEmpty(newAlbumArtUri)) newAlbumArtUri = albumArtUri;
                 if (TextUtils.isEmpty(newMediaUri)) newMediaUri = mediaUri;
             }
+            // 保护规则会改写 newTitle/newArtist（把歌词行/复合歌手回钉成真正的歌名）。匹配身份必须
+            // 跟着回钉，否则 lyricTrackKey 仍用被替换前的值：蓝牙把歌词写进 TITLE 时，每一句都会让曲目
+            // 键抖动、被判成换歌，歌词刚刷一行就被清空（issue #211，aa483e8 引入的回归）。
+            matchIdentity = MatchIdentity.displayed(newTitle, newArtist);
             // 用户确认过的修正只影响歌词匹配；界面/快照仍显示播放器原始元数据（spec §2）。
             MatchCorrectionStore.Correction correction = MatchCorrectionStore.find(context,
                     normalizedSourcePackage, newTitle, newArtist);
             if (correction != null) {
-                matchTitle = correction.title;
-                matchArtist = correction.artist;
+                matchIdentity = matchIdentity.corrected(correction.title, correction.artist);
             }
             boolean newActive = isDisplayableSession(newTitle, stateValue);
-            String newTrackKey = lyricTrackKey(normalizedSource, matchTitle, matchArtist,
-                    newDuration, newMediaId, selectedCatalog, playerCatalogFallback);
+            String newTrackKey = lyricTrackKey(normalizedSource, matchIdentity.title,
+                    matchIdentity.artist, newDuration, newMediaId, selectedCatalog,
+                    playerCatalogFallback);
             boolean identityChanged = !TextUtils.equals(trackKey, newTrackKey);
             boolean changed = identityChanged || !samePublisher;
             // 封面要不要跟着换，看的是曲目本身有没有换，而不是 trackKey 抖没抖（issue #199）。
@@ -520,7 +524,7 @@ final class MusicStateStore {
         if (generationToLoad >= 0L && !TextUtils.isEmpty(newTitle)) {
             scheduleLyricLoad(generationToLoad, normalizedSource, normalizedSourcePackage,
                     newMediaId, newMediaUri,
-                    matchTitle, matchArtist, newAlbum, newDuration, selectedCatalog,
+                    matchIdentity.title, matchIdentity.artist, newAlbum, newDuration, selectedCatalog,
                     playerCatalogFallback, forcedPlayerCatalog);
             if (newAlbumArt == null && TextUtils.isEmpty(newAlbumArtUri) && albumArt == null) {
                 scheduleCatalogAlbumArtLoad(generationToLoad, newTitle, newArtist, newDuration);
