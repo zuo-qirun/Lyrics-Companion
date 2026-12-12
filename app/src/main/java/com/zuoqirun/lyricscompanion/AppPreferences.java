@@ -151,6 +151,7 @@ final class AppPreferences {
     static final String KEY_CLASSIC_STATUS_PAUSED_COLOR = "classic_status_paused_color";
     static final String KEY_BACKGROUND_LIGHT_COLOR = "background_light_color";
     static final String KEY_BACKGROUND_DARK_COLOR = "background_dark_color";
+    static final String KEY_ISLAND_CONTROLS = "island_controls";
     static final String KEY_ISLAND_SECOND_ROW = "island_second_row";
     static final String KEY_ISLAND_SHOW_COVER = "island_show_cover";
     static final String KEY_ISLAND_MAX_HEIGHT = "island_max_height";
@@ -598,7 +599,7 @@ final class AppPreferences {
                     KEY_SPECTRUM_HEIGHT_PERCENT, KEY_SPECTRUM_GAP_DP,
                     KEY_PANEL_SHADOW_PERCENT, KEY_STYLE_MASK_MODE, KEY_STYLE_BRIGHTNESS,
                     KEY_CONTENT_PADDING_PERCENT, KEY_LONG_LINE_MODE,
-                    KEY_ISLAND_SECOND_ROW, KEY_ISLAND_SHOW_COVER, KEY_ISLAND_MAX_HEIGHT,
+                    KEY_ISLAND_CONTROLS, KEY_ISLAND_SECOND_ROW, KEY_ISLAND_SHOW_COVER, KEY_ISLAND_MAX_HEIGHT,
                     KEY_ISLAND_MAIN_ROW_PERCENT, KEY_ISLAND_AUTO_ROWS, KEY_ISLAND_BACKGROUND,
                     KEY_CURRENT_LYRIC_COLOR_MODE, KEY_INACTIVE_LYRIC_COLOR_MODE,
                     KEY_PURE_SHOW_TITLE, KEY_CLASSIC_KEEP_TITLE_SIZE,
@@ -890,6 +891,8 @@ final class AppPreferences {
      * fallback still honours a legacy bare key from very old installs.
      */
     static boolean showPlaybackControls(Context context, boolean secondary) {
+        if ("island".equals(overlayStyle(context, secondary))
+                && !displayBoolean(context, secondary, KEY_ISLAND_CONTROLS, true)) return false;
         return !secondary
                 || displayBoolean(context, secondary, KEY_SECONDARY_PLAYBACK_CONTROLS, false);
     }

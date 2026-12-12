@@ -72,8 +72,8 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
     private static final int REQUEST_BLUETOOTH_CONNECT = 2420;
     private static final int REQUEST_LOCAL_LYRIC_STORAGE = 2421;
     private static final String STATE_SELECTED_SECTION = "selected_section";
-    private static final String[] SECTION_LABELS = {"总览", "显示", "歌词", "高级"};
-    private static final String[] SECTION_TITLES = {"设置总览", "显示与外观", "歌词来源与校准", "高级与维护"};
+    private static final String[] SECTION_LABELS = {"首页", "外观", "歌词", "设置"};
+    private static final String[] SECTION_TITLES = {"歌词伴侣", "外观与屏幕", "歌词来源与校准", "应用设置"};
     private static final String[] SECTION_DESCRIPTIONS = {
             "先完成必要权限，打开需要的歌词出口，再通过实时预览确认效果",
             "按主屏、副屏和顶部歌词条查找尺寸、样式、颜色与位置设置",
@@ -138,7 +138,9 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
     private MaterialButton mainFoliaSettingsButton;
     private MaterialButton secondaryFoliaSettingsButton;
     private Spinner displaySpinner;
-    private LyricsPanelView previewPanel;
+    private PanelPreview previewPanel;
+    private TextView playbackSummary;
+    private MaterialButton permissionShortcut;
     private TextView globalFontSummary;
     private TextView sectionHeading;
     private TextView sectionDescription;
@@ -330,7 +332,7 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
     }
 
     @Override public void prepare(int step, Runnable ready) {
-        int section = step == 2 || step == 3 ? (conciseSettingsMode ? 3 : 0)
+        int section = step >= 1 && step <= 3 ? 3
                 : step == 5 ? 1 : step == 7 ? 2 : 0;
         selectSection(section, false);
         afterOnboardingLayout(() -> {
@@ -364,7 +366,7 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
 
     @Override public String description(int step) {
         switch (step) {
-            case 0: return "从高亮的导航栏切换常用控制、显示、歌词与维护页面。接下来会带你找到真实设置的位置；引导不会自动修改你的设置。";
+            case 0: return "从高亮的导航栏切换首页、外观、歌词与设置页面。接下来会带你找到真实设置的位置；引导不会自动修改你的设置。";
             case 1: return "精简模式保留主屏常用入口，完整模式提供副屏、顶部条和高级参数。切换模式会保留已有设置；随时都能在这里切回来。";
             case 2: return "这里开启系统的通知使用权，用来读取播放器提供的歌名与进度。\n当前："
                     + (hasNotificationAccess() ? "已授权。" : "未授权。")
@@ -373,7 +375,7 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
                     + "若提示未知来源或受限设置，请按系统说明到应用信息中允许获取权限，再回来授权。";
             case 4: return "权限准备好后，在这里打开主屏悬浮歌词。点击高亮开关或下方操作按钮会立即按正常设置生效；只点下一步不会替你打开。";
             case 5: return "从这个入口调整主屏的尺寸、字号、透明度、样式和配色。可以进入设置试一试，返回后继续引导；副屏参数在完整模式中单独管理。";
-            case 6: return "这个区域下方显示当前样式的实时预览。先看清效果，再微调布局；一键外观预设可作为起点，之后仍能分别调整。";
+            case 6: return "这个区域下方显示当前样式的实时预览。先看清效果，再微调布局；样式库里的预设可作为起点，之后仍能分别调整。";
             default: return "没有歌词时先查看上方的音乐状态与诊断，区分权限、歌名、进度和歌词匹配问题。这个按钮可以修正歌曲信息后重新匹配。完成后会回到开始引导的位置。";
         }
     }
@@ -609,7 +611,8 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
         mainScroll = shell.findViewById(R.id.main_scroll);
         MaterialToolbar toolbar = shell.findViewById(R.id.main_toolbar);
         toolbar.setTitle("歌词伴侣");
-        toolbar.setSubtitle("主屏悬浮窗 · 副屏歌词");
+        toolbar.setSubtitle(null);
+        shell.findViewById(R.id.main_eyebrow).setVisibility(View.GONE);
         toolbar.setTitleTextColor(Color.WHITE);
         toolbar.setSubtitleTextColor(0xFFA9B6C8);
         sectionHeading = shell.findViewById(R.id.main_section_heading);
@@ -617,21 +620,40 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
         sectionDescription.setLineSpacing(0f, 1.18f);
 
         LinearLayout previewCard = card();
-        TextView previewLabel = sectionLabel("实时预览");
+        TextView previewLabel = sectionLabel("主屏预览");
         onboardingTargets.put("preview", previewLabel);
         previewCard.addView(previewLabel);
-        MaterialButton presets = button("一键外观预设", false);
+        MaterialButton presets = button("样式库", false);
         presets.setOnClickListener(v -> AppearancePresets.show(this, false,
                 new android.graphics.Point(getResources().getDisplayMetrics().widthPixels
                         * 160 / getResources().getDisplayMetrics().densityDpi,
                         getResources().getDisplayMetrics().heightPixels * 160 / getResources().getDisplayMetrics().densityDpi),
                 () -> { bindPreferences(); refreshPreview(); }));
-        previewCard.addView(presets, new LinearLayout.LayoutParams(-1, -2));
-        previewPanel = new LyricsPanelView(this, false);
+        playbackSummary = text("", 13, 0xFFA9B6C8, false);
+        playbackSummary.setMaxLines(2);
+        playbackSummary.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        playbackSummary.setPadding(0, dp(6), 0, 0);
+        previewCard.addView(playbackSummary);
+        previewPanel = new PanelPreview(this, false);
         LinearLayout.LayoutParams previewLp = new LinearLayout.LayoutParams(-1,
                 previewHeightPx());
         previewLp.topMargin = dp(10);
         previewCard.addView(previewPanel, previewLp);
+        LinearLayout actions = new LinearLayout(this);
+        MaterialButton edit = button("调整外观", true);
+        edit.setOnClickListener(v -> startActivity(new Intent(this, DisplaySettingsActivity.class)));
+        actions.addView(edit, weightedButton());
+        LinearLayout.LayoutParams presetParams = weightedButton();
+        presetParams.leftMargin = dp(10);
+        actions.addView(presets, presetParams);
+        LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(-1, -2);
+        actionParams.topMargin = dp(12);
+        previewCard.addView(actions, actionParams);
+        permissionShortcut = button("", false);
+        permissionShortcut.setOnClickListener(v -> {
+            selectSection(3);
+            mainScroll.post(() -> mainScroll.scrollTo(0, 0));
+        });
 
         LinearLayout accessCard = card();
         accessCard.addView(sectionLabel("使用权限"));
@@ -696,7 +718,7 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
             if (checked && Build.VERSION.SDK_INT >= 31
                     && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
                     != PackageManager.PERMISSION_GRANTED) {
-                SafeToast.show(this, "请在首页“使用权限”中授予蓝牙读取权限",
+                SafeToast.show(this, "请在设置页“使用权限”中授予蓝牙读取权限",
                         Toast.LENGTH_LONG);
             } else if (!checked) {
                 BluetoothAvrcpReceiver.reset();
@@ -826,7 +848,7 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
             if (checked && !canDrawOverlays()) showPermissionHomeHint("悬浮窗");
             if (checked && !ForegroundAppDetector.hasUsageAccess(this)) {
                 SafeToast.show(this,
-                        "请在首页“使用权限”中授予使用情况访问权限，否则识别不到前台播放器",
+                        "请在设置页“使用权限”中授予使用情况访问权限，否则识别不到前台播放器",
                         Toast.LENGTH_LONG);
             }
             AppPreferences.changed(this);
@@ -1144,16 +1166,32 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
         LinearLayout displayDirectoryCard = buildDisplayDirectoryCard();
 
         LinearLayout homePage = sectionPage();
-        homePage.addView(settingsModeCard, cardMargins());
-        homePage.addView(buildResourceProfileCard(), cardMargins());
-        if (conciseSettingsMode) {
-            homePage.addView(previewCard, cardMargins());
-            homePage.addView(quickControlCard, cardMargins());
+        homePage.addView(permissionShortcut, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout switches = conciseSettingsMode ? quickControlCard : outputCard;
+        if (useSideNavigation()) {
+            LinearLayout placement = sectionPage();
+            addSettingsNavPlacementSelector(placement);
+            placement.setVisibility(View.GONE);
+            MaterialButton adjustNavigation = button("调整分类栏位置", false);
+            adjustNavigation.setOnClickListener(v -> {
+                boolean expand = placement.getVisibility() != View.VISIBLE;
+                placement.setVisibility(expand ? View.VISIBLE : View.GONE);
+                adjustNavigation.setText(expand ? "收起分类栏设置" : "调整分类栏位置");
+            });
+            switches.addView(adjustNavigation, new LinearLayout.LayoutParams(-1, -2));
+            switches.addView(placement);
+        }
+        if (useSideNavigation() && getResources().getConfiguration().screenWidthDp >= 800) {
+            LinearLayout dashboard = new LinearLayout(this);
+            dashboard.setBaselineAligned(false);
+            dashboard.addView(previewCard, new LinearLayout.LayoutParams(0, -2, 1.35f));
+            LinearLayout.LayoutParams controls = new LinearLayout.LayoutParams(0, -2, 1f);
+            controls.leftMargin = dp(14);
+            dashboard.addView(switches, controls);
+            homePage.addView(dashboard, cardMargins());
         } else {
-            homePage.addView(buildGettingStartedCard(), cardMargins());
-            homePage.addView(accessCard, cardMargins());
-            homePage.addView(outputCard, cardMargins());
             homePage.addView(previewCard, cardMargins());
+            homePage.addView(switches, cardMargins());
         }
 
         LinearLayout displayPage = sectionPage();
@@ -1193,8 +1231,10 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
         lyricsPage.addView(networkCard, cardMargins());
         lyricsPage.addView(stateCard, cardMargins());
         LinearLayout systemPage = sectionPage();
+        systemPage.addView(accessCard, cardMargins());
+        systemPage.addView(settingsModeCard, cardMargins());
+        systemPage.addView(buildResourceProfileCard(), cardMargins());
         if (conciseSettingsMode) {
-            systemPage.addView(accessCard, cardMargins());
             systemPage.addView(updateCard, cardMargins());
         } else {
             systemPage.addView(startupCard, cardMargins());
@@ -1250,7 +1290,7 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
         onboarding.setOnClickListener(v -> { if (this.onboarding != null) this.onboarding.start(); });
         card.addView(onboarding, new LinearLayout.LayoutParams(-1, -2));
         addSettingsUiScaleSelector(card);
-        addSettingsNavPlacementSelector(card);
+        if (!useSideNavigation()) addSettingsNavPlacementSelector(card);
         return card;
     }
 
@@ -1358,21 +1398,6 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
         }
     }
 
-    private LinearLayout buildGettingStartedCard() {
-        LinearLayout card = card();
-        card.addView(sectionLabel("第一次使用，按这 3 步"));
-        TextView steps = text("授权  ·  打开悬浮窗  ·  微调样式",
-                13, 0xFFD8E1EE, false);
-        steps.setLineSpacing(dp(4), 1.16f);
-        steps.setPadding(0, dp(9), 0, dp(4));
-        card.addView(steps);
-        TextView expert = text("熟悉后可直接用顶部分类；每个显示对象都有独立参数入口。",
-                12, 0xFF8392A8, false);
-        expert.setPadding(0, dp(5), 0, 0);
-        card.addView(expert);
-        return card;
-    }
-
     private LinearLayout buildDisplayDirectoryCard() {
         LinearLayout card = card();
         card.addView(sectionLabel("按显示对象直达"));
@@ -1432,19 +1457,12 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
     /** A deliberately small surface for users who only need to turn lyrics on and adjust them. */
     private LinearLayout buildQuickControlCard() {
         LinearLayout card = card();
-        card.addView(sectionLabel("每天会用的控制"));
+        card.addView(sectionLabel("歌词显示"));
         MaterialSwitch mainToggle = quickOverlayToggle("主屏悬浮歌词", AppPreferences.KEY_MAIN_OVERLAY,
-                AppPreferences.mainEnabled(this), "在主屏显示歌词悬浮窗");
+                AppPreferences.mainEnabled(this), "");
         onboardingTargets.put("quick_main", mainToggle);
         card.addView(mainToggle);
-        card.addView(text("精简模式只保留主屏常用入口。已启用的副屏、顶部条设置会保留；"
-                + "切到完整模式可继续管理。", 12, 0xFF8392A8, false));
-        MaterialButton displaySettings = button("调整主屏大小、字号和透明度", true);
-        displaySettings.setOnClickListener(v -> startActivity(
-                new Intent(this, QuickDisplaySettingsActivity.class)));
-        LinearLayout.LayoutParams displayParams = new LinearLayout.LayoutParams(-1, dp(48));
-        displayParams.topMargin = dp(10);
-        card.addView(displaySettings, displayParams);
+        card.addView(text("副屏和顶部条可在完整模式中管理。", 12, 0xFF8392A8, false));
         MaterialButton allSettings = button("查看全部设置（颜色、样式、频谱等）", false);
         allSettings.setOnClickListener(v -> switchToCompleteDisplaySettings());
         LinearLayout.LayoutParams allSettingsParams = new LinearLayout.LayoutParams(-1, dp(48));
@@ -1543,8 +1561,12 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
             item.setBackgroundTintList(ColorStateList.valueOf(
                     selected ? 0xFF6EE7F2 : Color.TRANSPARENT));
         }
-        if (sectionHeading != null) sectionHeading.setText(sectionTitle(section));
+        if (sectionHeading != null) {
+            sectionHeading.setVisibility(section == 0 ? View.GONE : View.VISIBLE);
+            sectionHeading.setText(sectionTitle(section));
+        }
         if (sectionDescription != null) {
+            sectionDescription.setVisibility(section == 0 ? View.GONE : View.VISIBLE);
             sectionDescription.setText(sectionDescription(section));
         }
         if (sectionChanged && resetScroll && mainScroll != null) {
@@ -1559,16 +1581,14 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
     }
 
     private String navigationLabel(int section) {
-        if (!conciseSettingsMode) return SECTION_LABELS[section];
-        String[] labels = {"常用", "显示", "歌词", "维护"};
-        return labels[section];
+        return SECTION_LABELS[section];
     }
 
     private String sectionDescription(int section) {
         if (!conciseSettingsMode) return SECTION_DESCRIPTIONS[section];
         String[] descriptions = {
                 "开关主屏、副屏或顶部歌词，并快速进入日常调整",
-                "只调整尺寸、字号和透明度，不显示颜色等专家参数",
+                "调整主屏外观，或设置悬浮窗的隐藏规则",
                 "选择歌词来源并查看当前播放状态",
                 "完成权限、查看更新；诊断与更多选项在完整模式中提供"
         };
@@ -1925,6 +1945,15 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
     private void refreshStatus() {
         boolean notificationAccess = hasNotificationAccess();
         boolean overlay = canDrawOverlays();
+        MusicSnapshot track = MusicStateStore.snapshot(0);
+        playbackSummary.setText(track.active
+                ? (track.playing ? "正在播放" : "已暂停") + "  ·  " + track.title
+                    + (track.artist.isEmpty() ? "" : "  /  " + track.artist)
+                    + (track.lyricAvailable ? "  ·  已匹配" : "  ·  暂无歌词")
+                : "示例歌词  ·  播放音乐后自动切换");
+        permissionShortcut.setVisibility(notificationAccess && overlay ? View.GONE : View.VISIBLE);
+        permissionShortcut.setText(!notificationAccess && !overlay ? "开启音乐读取和悬浮窗权限  ›"
+                : !notificationAccess ? "开启音乐读取权限  ›" : "开启悬浮窗权限  ›");
         boolean recordAudio = Build.VERSION.SDK_INT < 23
                 || checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                 == PackageManager.PERMISSION_GRANTED;
@@ -3267,8 +3296,7 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
         float availableWidthDp = screenWidthDp - (useSideNavigation() ? 104f : 0f) - 72f;
         float aspectHeightDp = availableWidthDp * AppPreferences.panelHeightDp(this)
                 / (float) AppPreferences.panelWidthDp(this);
-        return dp(Math.max(AppPreferences.minimumPanelHeightDp(this),
-                Math.min(420f, aspectHeightDp)));
+        return dp(Math.max(110f, Math.min(useSideNavigation() ? 256f : 260f, aspectHeightDp)));
     }
 
     private boolean useSideNavigation() {
@@ -4214,7 +4242,7 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
     }
 
     private void showPermissionHomeHint(String permission) {
-        SafeToast.show(this, "请在首页“使用权限”中授予" + permission + "权限",
+        SafeToast.show(this, "请在设置页“使用权限”中授予" + permission + "权限",
                 Toast.LENGTH_LONG);
     }
 

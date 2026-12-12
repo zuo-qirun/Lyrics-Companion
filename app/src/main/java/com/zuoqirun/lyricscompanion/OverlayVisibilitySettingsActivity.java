@@ -210,7 +210,7 @@ public final class OverlayVisibilitySettingsActivity extends AppCompatActivity {
             AppPreferences.get(this).edit().putBoolean(key, checked).apply();
             AppPreferences.changed(this);
             if (checked && needsUsageAccess && !ForegroundAppDetector.hasUsageAccess(this)) {
-                SafeToast.show(this, "请在首页“使用权限”中授权使用情况访问",
+                SafeToast.show(this, "请在设置页“使用权限”中授权使用情况访问",
                         Toast.LENGTH_LONG);
             }
         });
@@ -323,7 +323,7 @@ public final class OverlayVisibilitySettingsActivity extends AppCompatActivity {
                 refreshHiddenAppsSummary();
                 if (checked && !ForegroundAppDetector.hasUsageAccess(this)) {
                     SafeToast.show(this, "白名单需要「使用情况访问」权限：未授权时它不会生效，"
-                            + "请到首页“使用权限”里授予", Toast.LENGTH_LONG);
+                            + "请到设置页“使用权限”里授予", Toast.LENGTH_LONG);
                 }
             };
             if (AppPreferences.hiddenOverlayApps(this).isEmpty()) {
@@ -507,7 +507,7 @@ public final class OverlayVisibilitySettingsActivity extends AppCompatActivity {
         AppPreferences.changed(this);
         refreshHiddenAppsSummary();
         if (!packages.isEmpty() && !ForegroundAppDetector.hasUsageAccess(this)) {
-            SafeToast.show(this, "请在首页“使用权限”中授权使用情况访问",
+            SafeToast.show(this, "请在设置页“使用权限”中授权使用情况访问",
                     Toast.LENGTH_LONG);
         }
     }

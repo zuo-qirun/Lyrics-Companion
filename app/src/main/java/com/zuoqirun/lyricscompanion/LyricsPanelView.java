@@ -633,6 +633,12 @@ final class LyricsPanelView extends View {
         }
     }
 
+    private boolean settingsPreview;
+
+    void enableSettingsPreview() {
+        settingsPreview = true;
+    }
+
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         compactSpectrumAnimating = false;
@@ -656,7 +662,9 @@ final class LyricsPanelView extends View {
         MusicSnapshot snapshot = browsingLyrics || browseUntilElapsedMs > now
                 ? MusicStateStore.snapshotForLyricBrowse(lyricOffsetMs, browsePositionMs)
                 : MusicStateStore.snapshot(lyricOffsetMs);
-        if (!compactTextOnly && !"pure".equals(overlayStyle)) {
+        if (settingsPreview && !snapshot.active) {
+            snapshot = PreviewTrack.SAMPLE;
+        } else if (!compactTextOnly && !"pure".equals(overlayStyle)) {
             if (artistPortrait == null) artistPortrait = new ArtistPortraitArtwork(getContext(), secondary);
             snapshot = artistPortrait.resolve(getContext(), snapshot, now);
         }
@@ -1006,6 +1014,7 @@ final class LyricsPanelView extends View {
     }
 
     @Override public boolean onTouchEvent(MotionEvent event) {
+        if (settingsPreview) return false;
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 lyricOffsetMs = effectiveLyricOffsetMs();

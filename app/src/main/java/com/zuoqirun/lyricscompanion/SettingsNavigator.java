@@ -51,6 +51,13 @@ final class SettingsNavigator {
             new EnumMap<>(SettingsCatalog.Category.class);
     private SettingsCatalog.Category selected = SettingsCatalog.Category.COMMON;
     private View highlighted;
+    private View preview;
+    private TextView previewToggle;
+    private boolean wideEditor;
+    private boolean collapsed;
+    private static final String STATE_COLLAPSED = "preview_collapsed";
+    private final EnumMap<SettingsCatalog.Category, MaterialButton> tabs =
+            new EnumMap<>(SettingsCatalog.Category.class);
 
     SettingsNavigator(AppCompatActivity activity, String title, String scope, String style,
                       SettingsCatalog.Values values) {
@@ -111,6 +118,61 @@ final class SettingsNavigator {
         layout.requestFocus();
     }
 
+    void attachPreview(View panel) {
+        preview = panel;
+        android.content.res.Configuration config = activity.getResources().getConfiguration();
+        wideEditor = config.screenWidthDp >= 760 && config.screenWidthDp > config.screenHeightDp;
+        collapsed = !wideEditor && config.screenHeightDp < 480;
+        if (toolbar.getOverflowIcon() != null) {
+            toolbar.getOverflowIcon().mutate().setColorFilter(0xFFE1ECFC, android.graphics.PorterDuff.Mode.SRC_IN);
+        }
+        layout.removeView(scroll);
+        LinearLayout body = new LinearLayout(activity);
+        body.setOrientation(wideEditor ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        body.setBaselineAligned(false);
+        layout.addView(body, new LinearLayout.LayoutParams(-1, 0, 1f));
+        LinearLayout.LayoutParams frame = wideEditor
+                ? new LinearLayout.LayoutParams(0, -1, .85f)
+                : new LinearLayout.LayoutParams(-1, dp(Math.min(176, config.screenHeightDp / 4)));
+        frame.setMargins(dp(16), dp(6), wideEditor ? 0 : dp(16), dp(6));
+        body.addView(panel, frame);
+        LinearLayout controls = vertical();
+        body.addView(controls, wideEditor ? new LinearLayout.LayoutParams(0, -1, 1f)
+                : new LinearLayout.LayoutParams(-1, 0, 1f));
+        android.widget.HorizontalScrollView strip = new android.widget.HorizontalScrollView(activity);
+        LinearLayout items = new LinearLayout(activity);
+        items.setPadding(dp(12), 0, dp(12), 0);
+        strip.addView(items);
+        controls.addView(strip, new LinearLayout.LayoutParams(-1, dp(52)));
+        controls.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        for (SettingsCatalog.Category category : SettingsCatalog.Category.values()) {
+            MaterialButton tab = button(category.title);
+            tab.setTextSize(13);
+            tab.setGravity(Gravity.CENTER);
+            tab.setPadding(dp(14), 0, dp(14), 0);
+            tab.setSingleLine(true);
+            tab.setOnClickListener(v -> {
+                search.setText("");
+                hideKeyboard();
+                show(category);
+            });
+            tabs.put(category, tab);
+            items.addView(tab, new LinearLayout.LayoutParams(-2, dp(48)));
+        }
+        android.view.MenuItem toggle = toolbar.getMenu().add("预览");
+        toggle.setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_IF_ROOM);
+        previewToggle = label("预览", 14, 0xFF6EE7F2);
+        previewToggle.setPadding(dp(12), 0, dp(12), 0);
+        previewToggle.setGravity(Gravity.CENTER);
+        previewToggle.setMinHeight(dp(48));
+        toggle.setActionView(previewToggle);
+        toggle.setOnMenuItemClickListener(item -> previewToggle.performClick());
+        previewToggle.setOnClickListener(v -> {
+            collapsed = !collapsed;
+            refresh();
+        });
+    }
+
     void addSection(LinearLayout card, SettingsCatalog.Category category, String label) {
         SettingsSurface.apply(card);
         sections.add(new Section(card, category, label));
@@ -155,7 +217,8 @@ final class SettingsNavigator {
     }
 
     void finish(Bundle state) {
-        arrangeCommonControls();
+        if (preview == null) arrangeCommonControls();
+        if (state != null) collapsed = state.getBoolean(STATE_COLLAPSED, collapsed);
         for (SettingsCatalog.Category category : SettingsCatalog.Category.values()) {
             if (category == SettingsCatalog.Category.COMMON || !hasCategory(category)) continue;
             MaterialButton button = button(category.title);
@@ -206,6 +269,7 @@ final class SettingsNavigator {
     }
 
     void save(Bundle state) {
+        state.putBoolean(STATE_COLLAPSED, collapsed);
         state.putString(STATE_CATEGORY, selected.name());
         state.putString(STATE_QUERY, search.getText().toString());
         state.putInt(STATE_SCROLL, scroll.getScrollY());
@@ -221,6 +285,20 @@ final class SettingsNavigator {
         for (Row row : rows) row.view.setVisibility(reason(row).isEmpty() ? View.VISIBLE : View.GONE);
         String query = search.getText().toString().trim();
         boolean searching = !query.isEmpty();
+        if (preview != null) {
+            preview.setVisibility(collapsed || (searching && !wideEditor) ? View.GONE : View.VISIBLE);
+            previewToggle.setVisibility(searching && !wideEditor ? View.GONE : View.VISIBLE);
+            previewToggle.setText(collapsed ? "展开预览" : "收起预览");
+            for (SettingsCatalog.Category category : tabs.keySet()) {
+                MaterialButton tab = tabs.get(category);
+                tab.setVisibility(hasCategory(category) ? View.VISIBLE : View.GONE);
+                boolean active = !searching && category == selected;
+                tab.setSelected(active);
+                tab.setTextColor(active ? 0xFF07111F : 0xFFC7D6E9);
+                tab.setBackgroundTintList(android.content.res.ColorStateList.valueOf(
+                        active ? 0xFF6EE7F2 : 0x00000000));
+            }
+        }
         toolbar.setTitle(searching ? "搜索设置" : selected == SettingsCatalog.Category.COMMON
                 ? title : selected.title);
         for (Section section : sections) {

@@ -79,7 +79,7 @@ public final class CompactSettingsActivity extends AppCompatActivity implements 
             if (checked && android.os.Build.VERSION.SDK_INT >= 23
                     && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
                     != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                SafeToast.show(this, "请在首页“使用权限”中授予录音频谱权限",
+                SafeToast.show(this, "请在设置页“使用权限”中授予录音频谱权限",
                         Toast.LENGTH_LONG);
             }
             changed();

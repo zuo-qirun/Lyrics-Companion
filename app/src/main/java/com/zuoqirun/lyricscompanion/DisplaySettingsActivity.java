@@ -34,7 +34,7 @@ public final class DisplaySettingsActivity extends AppCompatActivity implements 
     private boolean secondary;
     /** Which screen this page edits: 0 = 主屏, 1 = 副屏, 2+ = an extra screen. */
     private int displaySlot;
-    private LyricsPanelView preview;
+    private PanelPreview preview;
     private SettingsNavigator navigation;
     private boolean returningFromDetails;
     /** Artist owning the portrait picker result; survives the picker leaving the activity. */
@@ -51,31 +51,21 @@ public final class DisplaySettingsActivity extends AppCompatActivity implements 
         secondary = displaySlot > DisplaySlotRegistry.MAIN_SLOT;
 
         String currentStyle = AppPreferences.overlayStyle(this, secondary);
-        navigation = new SettingsNavigator(this, "显示设置",
+        navigation = new SettingsNavigator(this, "外观编辑",
                 DisplaySlotRegistry.slotLabel(this, displaySlot) + " · " + styleName()
-                        + "（作用范围见各项说明）", currentStyle, new SettingsValues(this, secondary));
+                       , currentStyle, new SettingsValues(this, secondary));
         navigation.toolbar.getMenu().add("更多").setOnMenuItemClickListener(item -> {
             new MaterialAlertDialogBuilder(this).setTitle("更多操作")
-                    .setItems(new String[]{"复制外观到其它屏幕 / 样式", "一键外观预设"}, (dialog, which) -> {
+                    .setItems(new String[]{"复制外观到其它屏幕 / 样式", "样式库"}, (dialog, which) -> {
                         if (which == 0) SettingsCopyDialog.show(this, displaySlot, secondary);
-                        else AppearancePresets.show(this, secondary, targetScreenSizeDp(), this::finish);
+                        else AppearancePresets.show(this, secondary, targetScreenSizeDp(), this::recreate);
                     })
                     .show();
             return true;
         });
         LinearLayout common = card("⚡ 快速调节");
-        preview = new LyricsPanelView(this, secondary);
-        preview.setVisibility(View.GONE);
-        MaterialButton previewToggle = new MaterialButton(this);
-        previewToggle.setText("查看当前效果 ▾");
-        previewToggle.setAllCaps(false);
-        previewToggle.setOnClickListener(v -> {
-            boolean show = preview.getVisibility() != View.VISIBLE;
-            preview.setVisibility(show ? View.VISIBLE : View.GONE);
-            previewToggle.setText(show ? "收起效果预览 ▴" : "查看当前效果 ▾");
-        });
-        common.addView(previewToggle, new LinearLayout.LayoutParams(-1, dp(48)));
-        common.addView(preview, new LinearLayout.LayoutParams(-1, dp(150)));
+        preview = new PanelPreview(this, secondary);
+        navigation.attachPreview(preview);
         LinearLayout timing = card("⏱ 时间校正");
         LinearLayout panel = card("📝 文字与排版");
         LinearLayout motion = card("✨ 动效");
@@ -449,6 +439,11 @@ public final class DisplaySettingsActivity extends AppCompatActivity implements 
         }
         addCard(spectrum, SettingsCatalog.Category.EFFECTS);
 
+        if ("island".equals(selectedStyle)) {
+            addToggle(position, secondary ? "允许灵动岛显示播放按钮（需开启副屏播放控制）" : "灵动岛显示播放按钮",
+                    AppPreferences.KEY_ISLAND_CONTROLS,
+                    AppPreferences.displayBoolean(this, secondary, AppPreferences.KEY_ISLAND_CONTROLS, true));
+        }
         if (!secondary) {
             LinearLayout controls = card("播放控制与全屏按钮");
             addSeek(controls, "播放按钮大小", AppPreferences.KEY_PLAYBACK_CONTROL_SCALE, 20, 160,
@@ -490,7 +485,7 @@ public final class DisplaySettingsActivity extends AppCompatActivity implements 
             LinearLayout controls = card("副屏播放控制");
             addToggle(controls, "显示上一首 / 播放暂停 / 下一首按钮",
                     AppPreferences.KEY_SECONDARY_PLAYBACK_CONTROLS,
-                    AppPreferences.showPlaybackControls(this, true));
+                    AppPreferences.displayBoolean(this, true, AppPreferences.KEY_SECONDARY_PLAYBACK_CONTROLS, false));
             // 副屏可以只留一两个键，不必去主屏关掉再两屏一起变（issue #72 / #30）。
             addToggle(controls, "上一首", AppPreferences.KEY_SHOW_PREVIOUS_BUTTON,
                     AppPreferences.showPreviousButton(this, true));
@@ -1174,6 +1169,30 @@ public final class DisplaySettingsActivity extends AppCompatActivity implements 
             @Override public void onStartTrackingTouch(SeekBar bar) { }
             @Override public void onStopTrackingTouch(SeekBar bar) { }
         });
+        row.setMinimumHeight(dp(40));
+        row.setOnClickListener(v -> {
+            android.widget.EditText input = new android.widget.EditText(this);
+            input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+                    | (min < 0 ? android.text.InputType.TYPE_NUMBER_FLAG_SIGNED : 0));
+            input.setText(String.valueOf(min + seek.getProgress()));
+            input.selectAll();
+            androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(this)
+                    .setTitle(title).setMessage("输入范围 " + min + " – " + max + suffix)
+                    .setView(input).setNegativeButton("取消", null).setPositiveButton("应用", null).show();
+            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(button -> {
+                try {
+                    int number = Integer.parseInt(input.getText().toString().trim());
+                    if (number >= min && number <= max) {
+                        seek.setProgress(number - min);
+                        consumer.accept(number);
+                        changed();
+                        dialog.dismiss();
+                        return;
+                    }
+                } catch (NumberFormatException ignored) { }
+                input.setError("请输入 " + min + " 到 " + max + " 之间的整数");
+            });
+        });
         parent.addView(seek, new LinearLayout.LayoutParams(-1, dp(48)));
         navigation.scopeNote(parent, key);
         return new View[] { row, seek };
@@ -1200,7 +1219,7 @@ public final class DisplaySettingsActivity extends AppCompatActivity implements 
                     && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
                     != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 SafeToast.show(this,
-                        "请在首页“使用权限”中授予录音频谱权限",
+                        "请在设置页“使用权限”中授予录音频谱权限",
                         android.widget.Toast.LENGTH_LONG);
             }
             if (onToggled != null) onToggled.run();
