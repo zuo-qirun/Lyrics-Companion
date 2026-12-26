@@ -94,16 +94,8 @@ public final class OverlayVisibilitySettingsActivity extends AppCompatActivity {
         addTargetToggle(rules, "副屏：无歌词 / 纯音乐时隐藏",
                 AppPreferences.KEY_HIDE_WHEN_NO_LYRICS, true,
                 AppPreferences.hideWhenNoLyrics(this, true));
-        addTargetToggle(rules, "主屏：不显示「暂无匹配歌词」占位",
-                AppPreferences.KEY_HIDE_NO_LYRIC_PLACEHOLDER, false,
-                AppPreferences.hideNoLyricPlaceholder(this, false));
-        addTargetToggle(rules, "副屏：不显示「暂无匹配歌词」占位",
-                AppPreferences.KEY_HIDE_NO_LYRIC_PLACEHOLDER, true,
-                AppPreferences.hideNoLyricPlaceholder(this, true));
-        addTargetToggle(rules, "主屏：匹配期间歌词区留白", AppPreferences.KEY_HIDE_MATCHING_PLACEHOLDER,
-                false, AppPreferences.hideMatchingPlaceholder(this, false));
-        addTargetToggle(rules, "副屏：匹配期间歌词区留白", AppPreferences.KEY_HIDE_MATCHING_PLACEHOLDER,
-                true, AppPreferences.hideMatchingPlaceholder(this, true));
+        rules.addView(text("只想隐藏或修改占位文字？请在对应屏幕的外观编辑器中搜索「占位」或「留白」。",
+                12, 0xFF93A4B9, false));
         addGraceRow(rules);
         addCard(root, rules);
 

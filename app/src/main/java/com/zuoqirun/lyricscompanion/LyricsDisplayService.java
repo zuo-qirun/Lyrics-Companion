@@ -172,7 +172,8 @@ public final class LyricsDisplayService extends Service implements DisplayManage
         @Override public void run() {
             if (!AppPreferences.topLyricStrip(LyricsDisplayService.this)
                     || AppPreferences.serviceStoppedByUser(LyricsDisplayService.this)
-                    || !canDrawOverlays() || shouldHideOverlays()) return;
+                    || !canDrawOverlays() || destroyed || statusLyricStrip != null
+                    || !stripVisible("top_visibility", shouldHideOverlays(), MusicStateStore.snapshot(0))) return;
             showStatusLyricStrip();
         }
     };
@@ -181,7 +182,7 @@ public final class LyricsDisplayService extends Service implements DisplayManage
             if (Intent.ACTION_SCREEN_ON.equals(intent == null ? null : intent.getAction())) {
                 Log.i(TAG, "Screen-on receiver fired");
                 DiagnosticLog.record(context, "Overlay", "screen-on receiver fired");
-                startRememberedFromSystem(context, "screen_on");
+                OverlayStartupReceiver.restore(context, "screen_on");
             }
         }
     };
@@ -224,6 +225,7 @@ public final class LyricsDisplayService extends Service implements DisplayManage
     }
 
     static boolean startRememberedFromLauncher(Context context) {
+        OverlayStartupReceiver.cancel();
         return startRemembered(context, "launcher");
     }
 
@@ -269,6 +271,7 @@ public final class LyricsDisplayService extends Service implements DisplayManage
     }
 
     static void stopAndRememberOverlays(Context context) {
+        OverlayStartupReceiver.cancel();
         AppPreferences.get(context).edit()
                 .putBoolean(AppPreferences.KEY_NOTIFICATION_LYRICS, false)
                 .putBoolean(AppPreferences.KEY_MAIN_OVERLAY_TOUCH_THROUGH, false)
@@ -354,6 +357,7 @@ public final class LyricsDisplayService extends Service implements DisplayManage
 
     @Override public void onDestroy() {
         destroyed = true;
+        OverlayStartupReceiver.cancel();
         recoveryHandler.removeCallbacks(pendingRemovalRetry);
         DiagnosticLog.record(this, "Overlay", "display service destroyed mainAttached="
                 + (mainPanel != null && mainPanel.getParent() != null)
@@ -396,6 +400,7 @@ public final class LyricsDisplayService extends Service implements DisplayManage
     }
 
     private void rebuildAll() {
+        if (OverlayStartupReceiver.waiting()) return;
         AudioSpectrumSource.sync(this);
         overlaysHiddenForPlayback = shouldHideOverlays(false);
         secondaryHiddenForPlayback = shouldHideOverlays(true);
@@ -433,14 +438,39 @@ public final class LyricsDisplayService extends Service implements DisplayManage
         dismissSecondary();
         dismissExtras();
         dismissBottomSpectrum();
-        if (overlaysHiddenForPlayback) dismissStatusLyricStrip();
-        else if (AppPreferences.mainEnabled(this) && !settingsVisible) showMain();
+        if (!overlaysHiddenForPlayback && AppPreferences.mainEnabled(this) && !settingsVisible) showMain();
         if (AppPreferences.secondaryEnabled(this) && !secondaryHiddenForPlayback) showSecondary();
         else recoveryHandler.removeCallbacks(secondaryRetry);
         if (!secondaryHiddenForPlayback) rebuildExtras();
-        if (!overlaysHiddenForPlayback && AppPreferences.topLyricStrip(this)) showStatusLyricStrip();
-        else dismissStatusLyricStrip();
-        if (!overlaysHiddenForPlayback && AppPreferences.bottomSpectrum(this)) showBottomSpectrum();
+        syncStrips(MusicStateStore.snapshot(0), overlaysHiddenForPlayback, true);
+    }
+
+    private boolean stripVisible(String key, boolean hidden, MusicSnapshot snapshot) {
+        return OverlayPolicy.visible(AppPreferences.get(this).getString(key, "follow"),
+                hidden, snapshot.active && snapshot.playing);
+    }
+
+    private long bottomRetryAt;
+    private void syncStrips(MusicSnapshot snapshot, boolean hidden, boolean refresh) {
+        boolean allowed = !destroyed && !AppPreferences.serviceStoppedByUser(this) && canDrawOverlays();
+        if (allowed && AppPreferences.topLyricStrip(this) && stripVisible("top_visibility", hidden, snapshot)) {
+            if (refresh || (statusLyricStrip == null && statusLyricRetryAttempts == 0)
+                    || (statusLyricStrip != null && statusLyricSecondRow != topStripSecondRow(snapshot))) {
+                showStatusLyricStrip();
+            }
+        } else if (statusLyricStrip != null || statusLyricRetryAttempts > 0) {
+            dismissStatusLyricStrip();
+        }
+        if (allowed && AppPreferences.bottomSpectrum(this) && !AppPreferences.lowResourceMode(this)
+                && stripVisible("bottom_visibility", hidden, snapshot)) {
+            if (bottomSpectrumView == null && (refresh || SystemClock.elapsedRealtime() >= bottomRetryAt)) {
+                showBottomSpectrum();
+                bottomRetryAt = bottomSpectrumView == null ? SystemClock.elapsedRealtime() + 5000L : 0;
+            }
+        } else {
+            bottomRetryAt = 0;
+            if (bottomSpectrumView != null) dismissBottomSpectrum();
+        }
     }
 
     private void rebuildSecondary() {
@@ -452,6 +482,7 @@ public final class LyricsDisplayService extends Service implements DisplayManage
     }
 
     private void showMain() {
+        if (destroyed || OverlayStartupReceiver.waiting() || AppPreferences.serviceStoppedByUser(this)) return;
         if (mainPanel != null && mainPanel.getParent() != null) return;
         mainWindowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         if (mainWindowManager == null) return;
@@ -494,6 +525,7 @@ public final class LyricsDisplayService extends Service implements DisplayManage
     }
 
     private void showSecondary() {
+        if (destroyed || OverlayStartupReceiver.waiting() || AppPreferences.serviceStoppedByUser(this)) return;
         if (secondaryPanel != null && secondaryPanel.getParent() != null) return;
         Display display = findSecondaryDisplay();
         if (display == null) {
@@ -506,7 +538,7 @@ public final class LyricsDisplayService extends Service implements DisplayManage
         }
         try {
             secondaryDisplay = display;
-            secondaryContext = createDisplayContext(display);
+            secondaryContext = new SceneRules.Screen(createDisplayContext(display), this);
             secondaryWindowManager = (WindowManager) secondaryContext.getSystemService(WINDOW_SERVICE);
             if (secondaryWindowManager == null) {
                 scheduleSecondaryRetry("no_window_manager");
@@ -720,7 +752,7 @@ public final class LyricsDisplayService extends Service implements DisplayManage
                     case MotionEvent.ACTION_DOWN:
                         return true;
                     case MotionEvent.ACTION_MOVE:
-                        if (AppPreferences.overlayPositionLocked(LyricsDisplayService.this,
+                        if (AppPreferences.dragLocked(LyricsDisplayService.this,
                                 secondary)) return true;
                         float dx = event.getRawX() - downRawX;
                         float dy = event.getRawY() - downRawY;
@@ -804,15 +836,23 @@ public final class LyricsDisplayService extends Service implements DisplayManage
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(intent);
         });
-        boolean locked = AppPreferences.overlayPositionLocked(this, secondary);
-        addQuickMenuButton(content, locked ? "解除位置锁定" : "锁定位置（保留控制按键，其余穿透）", () -> {
-            AppPreferences.putDisplayBoolean(this, secondary,
-                    AppPreferences.KEY_OVERLAY_POSITION_LOCKED, !locked);
+        addQuickMenuButton(content, "切换本屏样式", () -> {
             popup.dismiss();
-            applyOverlayInteraction(secondary);
-            if (!locked) notifyPassThroughDimming();
+            QuickOverlayActivity.cycle(this, secondary);
         });
-        addQuickMenuButton(content, "锁定并触摸穿透", () -> {
+        boolean fixed = AppPreferences.dragLocked(this, secondary);
+        addQuickMenuButton(content, fixed ? "解除位置锁定" : "只锁位置，保留点击", () -> {
+            popup.dismiss();
+            AppPreferences.setInteraction(this, secondary, fixed ? "free" : "fixed");
+            applyOverlayInteraction(secondary);
+        });
+        addQuickMenuButton(content, "穿透，保留播放按键", () -> {
+            popup.dismiss();
+            AppPreferences.setInteraction(this, secondary, "controls");
+            applyOverlayInteraction(secondary);
+            notifyPassThroughDimming();
+        });
+        addQuickMenuButton(content, "完全穿透", () -> {
             popup.dismiss();
             setOverlayTouchThrough(secondary, true);
         });
@@ -870,25 +910,12 @@ public final class LyricsDisplayService extends Service implements DisplayManage
     }
 
     private void setOverlayTouchThrough(boolean secondary, boolean enabled) {
-        if (enabled) {
-            // "锁定并触摸穿透" promises a fully transparent overlay: it replaces the locked mode
-            // rather than stacking on top of it, otherwise the playback pad would survive it.
-            AppPreferences.putDisplayBoolean(this, secondary,
-                    AppPreferences.KEY_OVERLAY_POSITION_LOCKED, false);
-        }
-        AppPreferences.putOverlayTouchThrough(this, secondary, enabled);
+        AppPreferences.setInteraction(this, secondary, enabled ? "through" : "free");
         applyOverlayInteraction(secondary);
         if (enabled) notifyPassThroughDimming();
     }
 
-    /**
-     * Applies whichever interaction mode the preferences ask for, for one overlay window.
-     *
-     * <p>A locked position cannot follow a drag, so the window stops taking touches altogether and
-     * everything that is not a control falls through to whatever is underneath. The pieces that
-     * stay useful get a touchable surface of their own: the playback buttons (when they are shown)
-     * and the × handle that gets the user back out.
-     */
+    /** Only pass-through modes use separate unlock and playback windows. */
     private void applyOverlayInteraction(boolean secondary) {
         WindowManager manager = secondary ? secondaryWindowManager : mainWindowManager;
         View panel = secondary ? secondaryPanel : mainPanel;
@@ -1106,7 +1133,11 @@ public final class LyricsDisplayService extends Service implements DisplayManage
         }
         TextView handle = secondary ? secondaryUnlockHandle : mainUnlockHandle;
         WindowManager.LayoutParams params = secondary ? secondaryUnlockParams : mainUnlockParams;
-        if (handle == null || handle.getParent() == null || params == null) return;
+        if (handle == null || handle.getParent() == null || params == null
+                || handle.getVisibility() != View.VISIBLE || handle.getAlpha() <= 0f) {
+            exitOverlayPassThrough(secondary);
+            return;
+        }
         panel.getLocationOnScreen(panelScreenPosition);
         Point screen = displaySize(secondary ? secondaryDisplay
                 : mainWindowManager.getDefaultDisplay());
@@ -1137,11 +1168,7 @@ public final class LyricsDisplayService extends Service implements DisplayManage
 
     /** Leaves either pass-through mode and gives the overlay its touches back. */
     private void exitOverlayPassThrough(boolean secondary) {
-        AppPreferences.get(this).edit().putBoolean(secondary
-                ? AppPreferences.KEY_SECONDARY_OVERLAY_TOUCH_THROUGH
-                : AppPreferences.KEY_MAIN_OVERLAY_TOUCH_THROUGH, false).apply();
-        AppPreferences.putDisplayBoolean(this, secondary,
-                AppPreferences.KEY_OVERLAY_POSITION_LOCKED, false);
+        AppPreferences.setInteraction(this, secondary, "free");
         applyOverlayInteraction(secondary);
         // The × sits right next to the lyrics, so it gets tapped by accident while reaching for
         // them. Say what just happened instead of silently clearing both switches (issue #36);
@@ -1200,7 +1227,6 @@ public final class LyricsDisplayService extends Service implements DisplayManage
         final float restingAlpha = weakened ? 0.42f : 1f;
         handle.setBackground(circle);
         handle.setAlpha(restingAlpha);
-        if ("hidden".equals(closeMode)) handle.setVisibility(View.GONE);
         int size = dp(handle.getContext(), 36);
         int height = size;
         final WindowManager.LayoutParams handleParams = new WindowManager.LayoutParams(
@@ -1257,25 +1283,13 @@ public final class LyricsDisplayService extends Service implements DisplayManage
         return true;
     }
 
-    /**
-     * The "weak"/"hidden" close modes do not show the handle all the time: it fades after a
-     * moment. Re-armed from the two-tap exit so the handle keeps behaving the way that mode asks
-     * for, and skipped while the handle is armed so the invitation stays visible.
-     */
+    /** Fade without making the two-tap exit invisible. */
     private void scheduleHandleAutoFade(TextView handle, String closeMode, long delayMs) {
-        final float target;
-        if ("auto_fade".equals(closeMode)) {
-            target = 0.42f;
-        } else if ("auto_hide".equals(closeMode)) {
-            // Keep the fixed upper-right hit target so a hidden handle can still unlock.
-            target = 0f;
-        } else {
-            return;
-        }
+        if (!"auto_fade".equals(closeMode)) return;
         handle.postDelayed(() -> {
             if (handle.getTag() != null) return;
             if (handle.getParent() != null) {
-                handle.animate().alpha(target).setDuration(180L).start();
+                handle.animate().alpha(0.42f).setDuration(180L).start();
             }
         }, delayMs);
     }
@@ -1375,6 +1389,7 @@ public final class LyricsDisplayService extends Service implements DisplayManage
 
     /** Retry missing windows only: one failing slot must not tear down working screens. */
     private void ensureExtraOverlays() {
+        if (destroyed || OverlayStartupReceiver.waiting() || AppPreferences.serviceStoppedByUser(this)) return;
         if (!canDrawOverlays() || AppPreferences.serviceStoppedByUser(this)) return;
         List<DisplaySlotRegistry.Entry> entries = DisplaySlotRegistry.entries(this);
         Display secondary = AppPreferences.secondaryEnabled(this) ? findSecondaryDisplay() : null;
@@ -1564,7 +1579,7 @@ public final class LyricsDisplayService extends Service implements DisplayManage
                             moved = true;
                             handler.removeCallbacks(longPress);
                         }
-                        if (!moved || AppPreferences.overlayPositionLocked(overlay.context, true)) {
+                        if (!moved || AppPreferences.dragLocked(overlay.context, true)) {
                             return true;
                         }
                         boolean allowOffscreen = AppPreferences.overlayAllowOffscreen(
@@ -1587,10 +1602,8 @@ public final class LyricsDisplayService extends Service implements DisplayManage
                             AppPreferences.putOverlayPosition(overlay.context, true,
                                     overlay.yKey, overlay.params.y);
                         } else if (longPressed) {
-                            boolean locked = AppPreferences.overlayPositionLocked(
-                                    overlay.context, true);
-                            AppPreferences.putDisplayBoolean(overlay.context, true,
-                                    AppPreferences.KEY_OVERLAY_POSITION_LOCKED, !locked);
+                            boolean locked = AppPreferences.dragLocked(overlay.context, true);
+                            AppPreferences.setInteraction(overlay.context, true, locked ? "free" : "fixed");
                             SafeToast.show(LyricsDisplayService.this, locked
                                             ? "已解除本屏位置锁定"
                                             : "已锁定本屏位置",
@@ -1666,10 +1679,13 @@ public final class LyricsDisplayService extends Service implements DisplayManage
 
     /** A non-interactive, top-pinned lyric strip. Android keeps status-bar icons above it. */
     private void showStatusLyricStrip() {
+        if (destroyed || OverlayStartupReceiver.waiting() || AppPreferences.serviceStoppedByUser(this)) return;
         WindowManager manager = (WindowManager) getSystemService(WINDOW_SERVICE);
-        if (manager == null) return;
-        int screenWidth = displaySize(manager.getDefaultDisplay()).x;
-        if (screenWidth <= 0) return;
+        int screenWidth = manager == null ? 0 : displaySize(manager.getDefaultDisplay()).x;
+        if (screenWidth <= 0) {
+            scheduleStatusLyricRetry();
+            return;
+        }
         int regionPercent = AppPreferences.topLyricRegionPercent(this);
         android.content.SharedPreferences stripPreferences = AppPreferences.get(this);
         int leftMargin = dp(this, Math.max(0, stripPreferences.getInt(
@@ -1736,8 +1752,9 @@ public final class LyricsDisplayService extends Service implements DisplayManage
     }
 
     private void scheduleStatusLyricRetry() {
-        if (!AppPreferences.topLyricStrip(this) || statusLyricRetryAttempts >= 5) return;
-        long delay = Math.min(15_000L, 1_500L << statusLyricRetryAttempts++);
+        if (destroyed || !AppPreferences.topLyricStrip(this)) return;
+        long delay = Math.min(15_000L, 1_500L << statusLyricRetryAttempts);
+        statusLyricRetryAttempts = Math.min(4, statusLyricRetryAttempts + 1);
         recoveryHandler.removeCallbacks(statusLyricRetry);
         recoveryHandler.postDelayed(statusLyricRetry, delay);
         DiagnosticLog.record(this, "Overlay", "top lyric strip retry="
@@ -1795,10 +1812,8 @@ public final class LyricsDisplayService extends Service implements DisplayManage
         }
         statusLyricStrip = null;
         statusLyricParams = null;
-        if (!AppPreferences.topLyricStrip(this)) {
-            statusLyricRetryAttempts = 0;
-            recoveryHandler.removeCallbacks(statusLyricRetry);
-        }
+        statusLyricRetryAttempts = 0;
+        recoveryHandler.removeCallbacks(statusLyricRetry);
     }
 
     private int statusBarHeightPx() {
@@ -1873,7 +1888,7 @@ public final class LyricsDisplayService extends Service implements DisplayManage
                 ? joinMetadata(snapshot.artist, snapshot.lyricSourceName) : "";
         String signature = showLyrics + "|" + title + "|" + trackTitle + "|" + lyric + "|" + translation + "|"
                 + subtext + "|" + snapshot.playing + "|"
-                + AppPreferences.lockscreenLyrics(this);
+                + AppPreferences.lockscreenLyrics(this) + "|" + AppPreferences.mainEnabled(this);
         if (signature.equals(lastNotificationSignature)) return;
         lastNotificationSignature = signature;
         NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
@@ -1949,10 +1964,30 @@ public final class LyricsDisplayService extends Service implements DisplayManage
                 AppPreferences.hideWhenNoLyrics(this, secondary), noLyricHide);
     }
 
-    private void syncOverlayVisibility(MusicSnapshot snapshot) {
-        if (statusLyricStrip != null && statusLyricSecondRow != topStripSecondRow(snapshot)) {
-            showStatusLyricStrip();
+    private String mainScene = "";
+    private String secondaryScene = "";
+
+    String activeScene(boolean secondary) {
+        return secondary ? secondaryScene : mainScene;
+    }
+
+    private void syncScenes(String foreground, boolean hideMain, boolean hideSecondary) {
+        String main = SceneRules.resolve(this, false, foreground);
+        String second = SceneRules.resolve(this, true, foreground);
+        if (!mainScene.equals(main)) {
+            mainScene = main;
+            if (mainPanel != null) dismissMain();
+            if (!hideMain && !settingsVisible && canDrawOverlays() && AppPreferences.mainEnabled(this)) showMain();
         }
+        if (!secondaryScene.equals(second)) {
+            secondaryScene = second;
+            if (secondaryPanel != null) dismissSecondary();
+            if (!hideSecondary && canDrawOverlays() && AppPreferences.secondaryEnabled(this)) showSecondary();
+        }
+    }
+
+    private void syncOverlayVisibility(MusicSnapshot snapshot) {
+        if (destroyed || OverlayStartupReceiver.waiting() || AppPreferences.serviceStoppedByUser(this)) return;
         ForegroundAppDetector.Probe probe = ForegroundAppDetector.probe(this);
         String foreground = probe.packageName;
         ThemeEnvironment.foreground(foreground);
@@ -1971,8 +2006,10 @@ public final class LyricsDisplayService extends Service implements DisplayManage
         }
         boolean hideMain = shouldHideOverlays(snapshot, false, foreground);
         boolean hideSecondary = shouldHideOverlays(snapshot, true, foreground);
-        maybeAutoShowForForeground(foreground, hideMain, nowElapsed);
         boolean usageAccess = ForegroundAppDetector.hasUsageAccess(this);
+        syncScenes(usageAccess ? foreground : "", hideMain, hideSecondary);
+        syncStrips(snapshot, hideMain, false);
+        maybeAutoShowForForeground(foreground, hideMain, nowElapsed);
         String diagnostic = "visibility mainHidden=" + hideMain
                 + " secondaryHidden=" + hideSecondary
                 + " foreground=" + (foreground.isEmpty() ? "空" : foreground)
@@ -1994,14 +2031,10 @@ public final class LyricsDisplayService extends Service implements DisplayManage
         if (hideMain == overlaysHiddenForPlayback && hideSecondary == secondaryHiddenForPlayback) return;
         overlaysHiddenForPlayback = hideMain;
         secondaryHiddenForPlayback = hideSecondary;
-        if (hideMain) {
+        if (hideMain || AppPreferences.serviceStoppedByUser(this)) {
             dismissMain();
-            dismissStatusLyricStrip();
-            dismissBottomSpectrum();
-        } else if (canDrawOverlays()) {
-            if (AppPreferences.mainEnabled(this) && !settingsVisible && mainPanel == null) showMain();
-            if (AppPreferences.topLyricStrip(this) && statusLyricStrip == null) showStatusLyricStrip();
-            if (AppPreferences.bottomSpectrum(this) && bottomSpectrumView == null) showBottomSpectrum();
+        } else if (canDrawOverlays() && AppPreferences.mainEnabled(this) && !settingsVisible && mainPanel == null) {
+            showMain();
         }
         if (hideSecondary) {
             secondaryRecovery.reset();
@@ -2096,6 +2129,9 @@ public final class LyricsDisplayService extends Service implements DisplayManage
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false);
+        PendingIntent restore = PendingIntent.getActivity(this, 21,
+                QuickOverlayActivity.intent(this, QuickOverlayActivity.SHOW), pendingFlags);
+        builder.addAction(android.R.drawable.ic_media_play, "恢复主屏歌词", restore);
         if (!subtext.isEmpty()) builder.setSubText(compactNotificationText(subtext, 120));
         Notification.BigTextStyle expanded = new Notification.BigTextStyle()
                 .setBigContentTitle(track)

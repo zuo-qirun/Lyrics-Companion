@@ -64,6 +64,7 @@ final class MusicStateStore {
     private static float playbackSpeed;
     private static long lastExplicitPlayingElapsedMs = -1L;
     private static long lastPositionEvidenceElapsedMs = -1L;
+    private static long diagnosticProgressAt = -1L;
     /** 死会话降级只记一条日志，避免每帧写诊断（issue #204）。 */
     private static boolean sessionExpiryLogged;
     private static String playingReason = "no_playing_evidence";
@@ -132,6 +133,7 @@ final class MusicStateStore {
         String compositeTitle = readsTitleFromArtist(context, normalizedSource, rawArtist)
                 ? titleFromCompositeArtist(rawArtist) : "";
         boolean hasCompositeIdentity = !TextUtils.isEmpty(compositeTitle)
+                && !("media".equals(normalizedSource) && titleIncludesArtist(rawTitle, rawArtist))
                 && !sameIdentityText(rawTitle, compositeTitle);
         String newTitle = hasCompositeIdentity ? compositeTitle : rawTitle;
         String newArtist = hasCompositeIdentity
@@ -328,9 +330,11 @@ final class MusicStateStore {
                             : now - lastExplicitPlayingElapsedMs);
             boolean newPlaying = PlaybackClockRules.advances(playingReason);
             if ("explicit_playing".equals(playingReason)) lastExplicitPlayingElapsedMs = now;
+            if (changed) diagnosticProgressAt = -1L;
             if (statePresent && data.positionMs >= 0L && (rawPositionChanged
                     || reportedPositionTime > positionUpdatedAtElapsedMs)) {
                 lastPositionEvidenceElapsedMs = now;
+                diagnosticProgressAt = now;
             }
             float effectiveSpeed = newPlaying ? (newSpeed > 0f ? newSpeed
                     : "recent_explicit_playing".equals(playingReason) && playbackSpeed > 0f
@@ -552,6 +556,7 @@ final class MusicStateStore {
             notificationProgressUnknown = true;
             lastExplicitPlayingElapsedMs = -1L;
             lastPositionEvidenceElapsedMs = -1L;
+            diagnosticProgressAt = -1L;
             sessionExpiryLogged = false;
             playingReason = "retained_metadata_only";
         }
@@ -583,6 +588,7 @@ final class MusicStateStore {
             playing = false;
             lastExplicitPlayingElapsedMs = -1L;
             lastPositionEvidenceElapsedMs = -1L;
+            diagnosticProgressAt = -1L;
             sessionExpiryLogged = false;
             playingReason = "no_playing_evidence";
             notificationProgressUnknown = false;
@@ -657,6 +663,13 @@ final class MusicStateStore {
         synchronized (LOCK) {
             long position = Math.max(0L, lyricPositionMs - lyricOffsetMs);
             return snapshotLocked(position, Math.max(0L, lyricPositionMs), false);
+        }
+    }
+
+    static long progressEvidenceAge() {
+        synchronized (LOCK) {
+            return diagnosticProgressAt < 0L ? -1L
+                    : Math.max(0L, SystemClock.elapsedRealtime() - diagnosticProgressAt);
         }
     }
 
@@ -1297,11 +1310,22 @@ final class MusicStateStore {
      * （{@code 周杰伦/费玉清}），在元数据本来就规范的播放器上据此改写歌名会让本地 {@code .lrc}
      * 按文件名匹配全部失效（issue #201）。
      */
+    static boolean titleIncludesArtist(String title, String artist) {
+        String name = safe(artist).trim();
+        String value = safe(title).trim();
+        if (name.isEmpty() || !value.endsWith(name)) return false;
+        String prefix = value.substring(0, value.length() - name.length()).trim();
+        return prefix.length() > 1 && "-—–|｜".indexOf(prefix.charAt(prefix.length() - 1)) >= 0;
+    }
+
     static boolean compositeArtistUsesStrongSeparator(String rawArtist) {
         String value = safe(rawArtist).trim();
         for (int group = 0; group < COMPOSITE_SEPARATORS.length - 1; group++) {
             for (String candidate : COMPOSITE_SEPARATORS[group]) {
                 int found = value.lastIndexOf(candidate);
+                if (("·".equals(candidate) || "•".equals(candidate))
+                        && (found < 2 || value.substring(0, found).trim().length() < 2
+                        || value.substring(found + 1).trim().length() < 2)) continue;
                 if (found >= 1 && found < value.length() - candidate.length()) return true;
             }
         }

@@ -33,7 +33,7 @@ public final class StatusLyricSettingsActivity extends AppCompatActivity {
         scroll.addView(root, new ScrollView.LayoutParams(-1, -2));
 
         MaterialToolbar toolbar = new MaterialToolbar(this);
-        toolbar.setTitle("顶部歌词条详细设置");
+        toolbar.setTitle("顶部歌词条");
         toolbar.setSubtitle("透明叠加在状态栏区域，系统图标仍由系统显示");
         toolbar.setTitleTextColor(Color.WHITE);
         toolbar.setSubtitleTextColor(0xFFA9B6C8);
@@ -140,6 +140,15 @@ public final class StatusLyricSettingsActivity extends AppCompatActivity {
         effectsNote.setPadding(0, dp(8), 0, 0);
         effects.addView(effectsNote);
         addCard(root, effects);
+
+        LinearLayout colors = card("颜色与描边");
+        com.google.android.material.button.MaterialButton editColors =
+                new com.google.android.material.button.MaterialButton(this);
+        editColors.setText("调整顶部条颜色与描边  ›");
+        editColors.setOnClickListener(v -> startActivity(new android.content.Intent(this, ColorSettingsActivity.class)
+                .putExtra(ColorSettingsActivity.EXTRA_SCOPE, 2)));
+        colors.addView(editColors, new LinearLayout.LayoutParams(-1, -2));
+        addCard(root, colors);
 
         LinearLayout background = card("背景样式");
         addChoice(background, "顶部条配色环境", new String[]{"跟随应用 / 系统昼夜", "浅色背景（固定深色歌词）", "深色背景（固定浅色歌词）"},

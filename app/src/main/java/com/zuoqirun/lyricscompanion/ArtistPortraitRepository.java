@@ -69,6 +69,8 @@ final class ArtistPortraitRepository {
         if (uploaded != null && uploaded.isFile() && uploaded.length() > 0) {
             return java.util.Collections.singletonList(new Photo(uploaded));
         }
+        List<Photo> local = LocalPhotos.find(context, artist);
+        if (local != null) return local;
         Result result = CACHE.get(artist);
         if (result != null && result.until > System.currentTimeMillis()) return result.photos;
         if (!PENDING.add(artist)) return java.util.Collections.emptyList();
@@ -223,6 +225,7 @@ final class ArtistPortraitRepository {
     }
 
     static Bitmap loadImage(Context context, Photo photo) throws Exception {
+        if (photo.url.startsWith("content://")) return AlbumArtLoader.load(context, photo.url);
         if (photo.local != null) {
             if (!photo.local.isFile()) return null;
             // Versioned address: the loader caches decoded bitmaps by address, so a replaced

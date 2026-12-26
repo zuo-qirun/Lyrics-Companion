@@ -34,6 +34,10 @@ final class ThemeEnvironment {
                 AppPreferences.get(context).getString(MODE, "dark"));
         if (!override.isEmpty()) return override;
         if (!AppPreferences.get(context).getBoolean(SOLAR, false)) return "";
+        return solarMode(context, now);
+    }
+
+    static String solarMode(Context context, long now) {
         if (!hasLocationAccess(context)) { location = null; locationCheckedAt = -1L; return ""; }
         if (locationCheckedAt < 0L || now - locationCheckedAt > 300_000L) {
             locationCheckedAt = now;

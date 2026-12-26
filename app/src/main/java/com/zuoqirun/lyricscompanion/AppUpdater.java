@@ -49,7 +49,17 @@ final class AppUpdater {
     private AppUpdater() {}
 
     static UpdateInfo check(Context context, String manifestUrl) throws Exception {
-        JSONObject manifest = new JSONObject(readText(manifestUrl));
+        JSONObject manifest;
+        try {
+            manifest = new JSONObject(readText(manifestUrl));
+        } catch (java.io.IOException | org.json.JSONException | IllegalStateException unavailable) {
+            String channel = manifestUrl.endsWith("/update-beta.json") ? "beta" : "stable";
+            try {
+                manifest = ReleaseFallback.load(channel, context.getPackageName(), AppUpdater::readText);
+            } catch (Exception fallbackError) {
+                throw new java.io.IOException("官网与 GitHub 均不可用，请到 GitHub 发布页查看版本", fallbackError);
+            }
+        }
         String packageName = manifest.optString("packageName", context.getPackageName());
         if (!context.getPackageName().equals(packageName)) {
             throw new IllegalStateException("更新包名不匹配: " + packageName);
@@ -326,7 +336,10 @@ final class AppUpdater {
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(
                     connection.getInputStream(), StandardCharsets.UTF_8))) {
                 String line;
-                while ((line = reader.readLine()) != null) value.append(line).append('\n');
+                while ((line = reader.readLine()) != null) {
+                    if (value.length() + line.length() > 4 * 1024 * 1024) throw new java.io.IOException("更新清单过大");
+                    value.append(line).append('\n');
+                }
             }
             return value.toString();
         } finally {

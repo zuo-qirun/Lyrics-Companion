@@ -715,6 +715,8 @@ final class AppPreferences {
         }
         String scoped = displayKey(key, secondary);
         if (slot.contains(scoped)) return slot.getString(scoped, fallback);
+        // An unconfigured extra screen must never borrow another screen's private image.
+        if (LocalPhotos.BACKGROUND.equals(key)) return fallback;
         SharedPreferences shared = get(context);
         if (shared != slot && shared.contains(scoped)) return shared.getString(scoped, fallback);
         return shared.getString(key, fallback);
@@ -1701,6 +1703,13 @@ final class AppPreferences {
     }
 
     static String overlayStyle(Context context, boolean secondary) {
+        // Only rendering contexts see an automatic style. Editors always edit the saved choice.
+        if (context instanceof LyricsDisplayService || context instanceof SceneRules.Screen) {
+            LyricsDisplayService service = context instanceof LyricsDisplayService
+                    ? (LyricsDisplayService) context : ((SceneRules.Screen) context).service;
+            String override = service.activeScene(secondary);
+            if (!override.isEmpty()) return override;
+        }
         SharedPreferences slot = displaySlotStore(context, secondary);
         String key = secondary ? KEY_SECONDARY_OVERLAY_STYLE : KEY_MAIN_OVERLAY_STYLE;
         // A brand new extra screen starts from whatever the secondary already looks like, then
@@ -2146,13 +2155,12 @@ final class AppPreferences {
 
     static String fullscreenCloseMode(Context context) {
         String value = get(context).getString(KEY_FULLSCREEN_CLOSE_MODE, "fade");
-        return "always".equals(value) || "hidden".equals(value) ? value : "fade";
+        return "always".equals(value) ? "always" : "fade";
     }
 
     static String overlayCloseMode(Context context) {
         String value = get(context).getString(KEY_OVERLAY_CLOSE_MODE, "fade");
-        return "always".equals(value) || "hidden".equals(value)
-                || "auto_fade".equals(value) || "auto_hide".equals(value) ? value : "fade";
+        return OverlayPolicy.closeMode(value);
     }
 
     static boolean tapOverlayReturnsToPlayer(Context context) {
@@ -2301,15 +2309,30 @@ final class AppPreferences {
         get(context).edit().putBoolean(KEY_SERVICE_STOPPED_BY_USER, stopped).apply();
     }
 
+    static String interaction(Context context, boolean secondary) {
+        if (overlayTouchThrough(context, secondary)) return "through";
+        if (overlayPositionLocked(context, secondary)) return "controls";
+        return dragLocked(context, secondary) ? "fixed" : "free";
+    }
+
+    static boolean dragLocked(Context context, boolean secondary) {
+        return overlayPositionLocked(context, secondary)
+                || displayBoolean(context, secondary, "overlay_fixed_clickable", false);
+    }
+
+    static void setInteraction(Context context, boolean secondary, String mode) {
+        displaySlotStore(context, secondary).edit()
+                .putBoolean(secondary ? KEY_SECONDARY_OVERLAY_TOUCH_THROUGH
+                        : KEY_MAIN_OVERLAY_TOUCH_THROUGH, "through".equals(mode))
+                .putBoolean(displayWriteKey(context, secondary, KEY_OVERLAY_POSITION_LOCKED),
+                        "controls".equals(mode))
+                .putBoolean(displayWriteKey(context, secondary, "overlay_fixed_clickable"),
+                        "fixed".equals(mode)).apply();
+    }
+
     static boolean overlayTouchThrough(Context context, boolean secondary) {
         return displaySlotStore(context, secondary).getBoolean(secondary
                 ? KEY_SECONDARY_OVERLAY_TOUCH_THROUGH : KEY_MAIN_OVERLAY_TOUCH_THROUGH, false);
-    }
-
-    static void putOverlayTouchThrough(Context context, boolean secondary, boolean enabled) {
-        displaySlotStore(context, secondary).edit().putBoolean(secondary
-                ? KEY_SECONDARY_OVERLAY_TOUCH_THROUGH : KEY_MAIN_OVERLAY_TOUCH_THROUGH, enabled)
-                .apply();
     }
 
     /**
@@ -2350,23 +2373,43 @@ final class AppPreferences {
         return overlayPositionKey(secondary, style, horizontal) + "_memory_" + (memory == 2 ? 2 : 1);
     }
 
-    static void savePositionMemory(Context context, boolean secondary, int memory, int defaultX, int defaultY) {
+    static void savePositionMemory(Context context, boolean secondary, int memory, int defaultX, int defaultY,
+                                   boolean landscape) {
         String style = overlayStyle(context, secondary);
-        displaySlotStore(context, secondary).edit()
-                .putInt(positionMemoryKey(secondary, style, true, memory),
-                        overlayPosition(context, secondary, style, true, defaultX))
-                .putInt(positionMemoryKey(secondary, style, false, memory),
-                        overlayPosition(context, secondary, style, false, defaultY)).apply();
+        String prefix = SceneRules.memory(secondary, style, landscape, memory);
+        SharedPreferences.Editor editor = displaySlotStore(context, secondary).edit()
+                .putInt(prefix + "x", overlayPosition(context, secondary, style, true, defaultX))
+                .putInt(prefix + "y", overlayPosition(context, secondary, style, false, defaultY))
+                .putInt(prefix + "width", panelWidthDp(context, secondary))
+                .putInt(prefix + "scale", displayInt(context, secondary, KEY_TEXT_SCALE, 100));
+        if ("refined".equals(style)) editor.putInt(prefix + "font", refinedLyricFontSize(context, secondary));
+        editor.apply();
     }
 
-    static boolean restorePositionMemory(Context context, boolean secondary, int memory) {
+    static boolean restorePositionMemory(Context context, boolean secondary, int memory,
+                                         boolean landscape, int maximumWidth) {
         String style = overlayStyle(context, secondary);
         SharedPreferences store = displaySlotStore(context, secondary);
-        String x = positionMemoryKey(secondary, style, true, memory);
-        String y = positionMemoryKey(secondary, style, false, memory);
+        String prefix = SceneRules.memory(secondary, style, landscape, memory);
+        boolean legacy = !store.contains(prefix + "x");
+        String x = legacy ? positionMemoryKey(secondary, style, true, memory) : prefix + "x";
+        String y = legacy ? positionMemoryKey(secondary, style, false, memory) : prefix + "y";
         if (!store.contains(x) || !store.contains(y)) return false;
-        store.edit().putInt(overlayPositionKey(secondary, style, true), store.getInt(x, 0))
-                .putInt(overlayPositionKey(secondary, style, false), store.getInt(y, 0)).apply();
+        SharedPreferences.Editor editor = store.edit()
+                .putInt(overlayPositionKey(secondary, style, true), store.getInt(x, 0))
+                .putInt(overlayPositionKey(secondary, style, false), store.getInt(y, 0));
+        if (!legacy && store.contains(prefix + "width")) {
+            editor.putInt(displayWriteKey(context, secondary, panelWidthKey(style)),
+                    Math.max(minimumPanelWidthDp(context, secondary),
+                            Math.min(maximumWidth, store.getInt(prefix + "width", maximumWidth))));
+            editor.putInt(displayWriteKey(context, secondary, KEY_TEXT_SCALE),
+                    Math.max(75, Math.min(220, store.getInt(prefix + "scale", 100))));
+            if ("refined".equals(style) && store.contains(prefix + "font")) {
+                editor.putInt(displayWriteKey(context, secondary, KEY_REFINED_LYRIC_FONT_SIZE),
+                        Math.max(16, Math.min(96, store.getInt(prefix + "font", 16))));
+            }
+        }
+        editor.apply();
         changed(context);
         return true;
     }

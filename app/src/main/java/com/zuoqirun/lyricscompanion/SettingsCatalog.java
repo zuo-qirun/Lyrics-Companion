@@ -26,10 +26,11 @@ final class SettingsCatalog {
     static String scope(String key) {
         if (AppPreferences.KEY_COMPACT_PANEL_WIDTH_DP.equals(key)
                 || AppPreferences.KEY_COMPACT_PANEL_HEIGHT_DP.equals(key)
-                || AppPreferences.KEY_COMPACT_SHOW_NEXT_LINE.equals(key)
-                || AppPreferences.KEY_SHOW_METADATA.equals(key)) return "本屏 · 紧凑样式";
-        if (AppPreferences.KEY_AMLL_PANEL_WIDTH_DP.equals(key)
-                || AppPreferences.KEY_AMLL_PANEL_HEIGHT_DP.equals(key)) return "本屏 · AMLL 样式";
+                || AppPreferences.KEY_COMPACT_SHOW_NEXT_LINE.equals(key)) return "本屏 · 紧凑样式";
+        if (AppPreferences.KEY_SHOW_METADATA.equals(key)) return "本屏 · 紧凑 / AMLL / Refined";
+        if ("show_artist".equals(key)) return "本屏 · 经典 / 纯净";
+        if (key.startsWith("amll_")) return "本屏 · AMLL 样式";
+        if (LocalPhotos.TREE.equals(key)) return "所有屏幕";
         if (AppPreferences.KEY_PANEL_WIDTH_DP.equals(key)
                 || AppPreferences.KEY_PANEL_HEIGHT_DP.equals(key)) return "本屏 · 共用窗口尺寸";
         if (TRACK_OFFSET.equals(key)) return "当前歌曲 · 所有屏幕";

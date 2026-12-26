@@ -72,13 +72,18 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
     private static final int REQUEST_BLUETOOTH_CONNECT = 2420;
     private static final int REQUEST_LOCAL_LYRIC_STORAGE = 2421;
     private static final String STATE_SELECTED_SECTION = "selected_section";
-    private static final String[] SECTION_LABELS = {"首页", "外观", "歌词", "设置"};
-    private static final String[] SECTION_TITLES = {"歌词伴侣", "外观与屏幕", "歌词来源与校准", "应用设置"};
+    private static final String STATE_DISPLAY_TARGET = "display_settings_target";
+    private DisplaySettingsHub displayHub;
+    private DisplaySettingsRoute.Target displayTarget = DisplaySettingsRoute.Target.MAIN;
+    private final java.util.EnumMap<DisplaySettingsRoute.Target, MaterialButton> overviewLinks =
+            new java.util.EnumMap<>(DisplaySettingsRoute.Target.class);
+    private static final String[] SECTION_LABELS = {"首页", "显示", "歌词", "设置"};
+    private static final String[] SECTION_TITLES = {"歌词伴侣", "显示管理", "歌词来源与校准", "应用设置"};
     private static final String[] SECTION_DESCRIPTIONS = {
-            "先完成必要权限，打开需要的歌词出口，再通过实时预览确认效果",
-            "按主屏、副屏和顶部歌词条查找尺寸、样式、颜色与位置设置",
-            "管理词库优先级、本地歌词、蓝牙识别和匹配修正",
-            "管理启动与交互、诊断、更新、数据、反馈和开源信息"
+            "查看播放与显示状态；所有显示开关和参数统一在显示管理中调整",
+            "先选显示对象，再调整开关、外观和位置；不同屏幕的参数独立保存",
+            "管理词库、本地歌词与蓝牙识别，查看播放诊断和车机兼容性自检",
+            "管理权限、启动与交互、更新、数据、反馈和开源信息"
     };
     private static final String UPDATE_MANIFEST_URL =
             "https://lyrics-companion.zuoqirun.top/update.json";
@@ -110,10 +115,7 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
     private TextView displayStatus;
     /** Rows for the additional screens that can show lyrics at the same time as the main/secondary. */
     private LinearLayout extraDisplayHost;
-    private LinearLayout extraDisplayDirectoryHost;
     /** One style selector per extra screen, plus the buttons of its style-specific page. */
-    private LinearLayout extraStyleHost;
-    private final List<ExtraStyleRow> extraStyleRows = new ArrayList<>();
     /** Which screen the position joystick moves; 副屏 until an extra screen is picked. */
     private int joystickSlot = DisplaySlotRegistry.SECONDARY_SLOT;
     private LinearLayout joystickTargetHost;
@@ -131,12 +133,6 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
     private MaterialSwitch secondaryOverlaySwitch;
     private MaterialSwitch launchOverlaySwitch;
     private MaterialSwitch autoStartSwitch;
-    private MaterialButton mainRefinedSettingsButton;
-    private MaterialButton secondaryRefinedSettingsButton;
-    private MaterialButton mainCompactSettingsButton;
-    private MaterialButton secondaryCompactSettingsButton;
-    private MaterialButton mainFoliaSettingsButton;
-    private MaterialButton secondaryFoliaSettingsButton;
     private Spinner displaySpinner;
     private PanelPreview previewPanel;
     private TextView playbackSummary;
@@ -221,9 +217,12 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
         if (getIntent() != null) getIntent().removeExtra("show_onboarding");
         if (savedInstanceState != null) {
             selectedSection = savedInstanceState.getInt(STATE_SELECTED_SECTION, 0);
+            displayTarget = DisplaySettingsRoute.restore(savedInstanceState.getString(STATE_DISPLAY_TARGET));
             pendingFontDirectory = savedInstanceState.getString("pending_font_directory", "");
         }
+        QuickOverlayActivity.install(this);
         boolean launcherIntent = isLauncherIntent();
+        if (launcherIntent) OverlayStartupReceiver.cancel();
         DiagnosticLog.record(this, "MainActivity", "create launcher=" + launcherIntent
                 + " restore=" + (savedInstanceState != null)
                 + " iconOverlay=" + AppPreferences.launchOverlayOnIcon(this));
@@ -257,6 +256,7 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
 
     @Override protected void onSaveInstanceState(Bundle outState) {
         outState.putInt(STATE_SELECTED_SECTION, selectedSection);
+        outState.putString(STATE_DISPLAY_TARGET, displayHub == null ? displayTarget.key : displayHub.selected().key);
         outState.putString("pending_font_directory", pendingFontDirectory);
         if (onboarding != null) onboarding.save(outState);
         super.onSaveInstanceState(outState);
@@ -324,7 +324,7 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
             case 1: return onboardingTargets.get("mode");
             case 2: return onboardingTargets.get("music_permission");
             case 3: return onboardingTargets.get("overlay_permission");
-            case 4: return conciseSettingsMode ? onboardingTargets.get("quick_main") : mainOverlaySwitch;
+            case 4: return mainOverlaySwitch;
             case 5: return onboardingTargets.get("display_settings");
             case 6: return onboardingTargets.get("preview");
             default: return onboardingTargets.get("diagnosis");
@@ -333,8 +333,9 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
 
     @Override public void prepare(int step, Runnable ready) {
         int section = step >= 1 && step <= 3 ? 3
-                : step == 5 ? 1 : step == 7 ? 2 : 0;
+                : step == 4 || step == 5 ? 1 : step == 7 ? 2 : 0;
         selectSection(section, false);
+        if ((step == 4 || step == 5) && displayHub != null) displayHub.select(DisplaySettingsRoute.Target.MAIN);
         afterOnboardingLayout(() -> {
             if (onboarding == null || !onboarding.isActive()) return;
             View target = target(step);
@@ -366,15 +367,15 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
 
     @Override public String description(int step) {
         switch (step) {
-            case 0: return "从高亮的导航栏切换首页、外观、歌词与设置页面。接下来会带你找到真实设置的位置；引导不会自动修改你的设置。";
-            case 1: return "精简模式保留主屏常用入口，完整模式提供副屏、顶部条和高级参数。切换模式会保留已有设置；随时都能在这里切回来。";
+            case 0: return "从高亮的导航栏切换首页、显示、歌词与设置页面。接下来会带你找到真实设置的位置；引导不会自动修改你的设置。";
+            case 1: return "两种模式都能管理全部显示对象；完整模式额外提供应用管理项。切换模式会保留已有设置；随时都能在这里切回来。";
             case 2: return "这里开启系统的通知使用权，用来读取播放器提供的歌名与进度。\n当前："
                     + (hasNotificationAccess() ? "已授权。" : "未授权。")
                     + "从系统设置返回后，引导会留在这一步。";
             case 3: return "这里允许歌词显示在其它应用上方。\n当前：" + (canDrawOverlays() ? "已授权。" : "未授权。")
                     + "若提示未知来源或受限设置，请按系统说明到应用信息中允许获取权限，再回来授权。";
             case 4: return "权限准备好后，在这里打开主屏悬浮歌词。点击高亮开关或下方操作按钮会立即按正常设置生效；只点下一步不会替你打开。";
-            case 5: return "从这个入口调整主屏的尺寸、字号、透明度、样式和配色。可以进入设置试一试，返回后继续引导；副屏参数在完整模式中单独管理。";
+            case 5: return "从这个入口调整主屏的尺寸、字号、透明度、样式和配色。可以进入设置试一试，返回后继续引导；副屏、顶部条在同一显示管理页单独选择，两种模式都能访问。";
             case 6: return "这个区域下方显示当前样式的实时预览。先看清效果，再微调布局；样式库里的预设可作为起点，之后仍能分别调整。";
             default: return "没有歌词时先查看上方的音乐状态与诊断，区分权限、歌名、进度和歌词匹配问题。这个按钮可以修正歌曲信息后重新匹配。完成后会回到开始引导的位置。";
         }
@@ -601,6 +602,7 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
 
     private View buildContent() {
         onboardingTargets.clear();
+        overviewLinks.clear();
         sectionPages.clear();
         sectionButtons.clear();
         conciseSettingsMode = AppPreferences.conciseSettingsMode(this);
@@ -623,12 +625,6 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
         TextView previewLabel = sectionLabel("主屏预览");
         onboardingTargets.put("preview", previewLabel);
         previewCard.addView(previewLabel);
-        MaterialButton presets = button("样式库", false);
-        presets.setOnClickListener(v -> AppearancePresets.show(this, false,
-                new android.graphics.Point(getResources().getDisplayMetrics().widthPixels
-                        * 160 / getResources().getDisplayMetrics().densityDpi,
-                        getResources().getDisplayMetrics().heightPixels * 160 / getResources().getDisplayMetrics().densityDpi),
-                () -> { bindPreferences(); refreshPreview(); }));
         playbackSummary = text("", 13, 0xFFA9B6C8, false);
         playbackSummary.setMaxLines(2);
         playbackSummary.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -639,16 +635,11 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
                 previewHeightPx());
         previewLp.topMargin = dp(10);
         previewCard.addView(previewPanel, previewLp);
-        LinearLayout actions = new LinearLayout(this);
-        MaterialButton edit = button("调整外观", true);
-        edit.setOnClickListener(v -> startActivity(new Intent(this, DisplaySettingsActivity.class)));
-        actions.addView(edit, weightedButton());
-        LinearLayout.LayoutParams presetParams = weightedButton();
-        presetParams.leftMargin = dp(10);
-        actions.addView(presets, presetParams);
+        MaterialButton edit = button("管理主屏显示  ›", true);
+        edit.setOnClickListener(v -> openDisplayTarget(DisplaySettingsRoute.Target.MAIN));
         LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(-1, -2);
         actionParams.topMargin = dp(12);
-        previewCard.addView(actions, actionParams);
+        previewCard.addView(edit, actionParams);
         permissionShortcut = button("", false);
         permissionShortcut.setOnClickListener(v -> {
             selectSection(3);
@@ -673,7 +664,7 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
         LinearLayout.LayoutParams appPermissionParams = new LinearLayout.LayoutParams(-1, dp(48));
         appPermissionParams.topMargin = dp(8);
         accessCard.addView(appPermissionSettings, appPermissionParams);
-        addRealSpectrumRateSelector(accessCard);
+
 
         LinearLayout lyricCard = card();
         lyricCard.addView(sectionLabel("歌词匹配"));
@@ -777,10 +768,14 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
         networkDirectNote.setLineSpacing(0f, 1.25f);
         networkCard.addView(networkDirectNote);
 
-        LinearLayout outputCard = card();
-        outputCard.addView(sectionLabel("歌词显示开关"));
+        LinearLayout mainDisplayCard = card();
+        mainDisplayCard.addView(sectionLabel("主屏悬浮窗"));
+        addTopicDescription(mainDisplayCard, "显示在当前屏幕上；开关、样式与详细参数集中在这里。");
+        LinearLayout secondaryDisplayCard = card();
+        secondaryDisplayCard.addView(sectionLabel("副屏 / 投屏"));
+        addTopicDescription(secondaryDisplayCard, "在系统识别的非默认屏幕显示歌词，不是网络投屏功能。先选屏幕，再调整外观与位置。");
         mainOverlaySwitch = toggle("主屏悬浮窗",
-                "可拖动；双击返回，长按锁定并穿透，点 × 恢复");
+                "长按面板选择锁定方式，穿透时点两次 × 解锁。可长按桌面图标快速恢复。");
         mainOverlaySwitch.setOnCheckedChangeListener((button, checked) -> {
             if (bindingUi) return;
             AppPreferences.get(this).edit().putBoolean(AppPreferences.KEY_MAIN_OVERLAY, checked).apply();
@@ -789,7 +784,9 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
             AudioSpectrumSource.sync(this);
             LyricsDisplayService.setSettingsVisible(this, true);
         });
-        outputCard.addView(mainOverlaySwitch);
+        mainDisplayCard.addView(mainOverlaySwitch);
+        addTopicLink(mainDisplayCard, "按前台应用切换样式", "应用离开前台时恢复主屏默认样式", () -> editScenes(false));
+        addTopicLink(secondaryDisplayCard, "按前台应用切换样式", "仅作用于副屏，不修改主屏或附加屏", () -> editScenes(true));
         secondaryOverlaySwitch = toggle("副屏歌词", "直接在选中的非默认 Display 上创建独立悬浮层");
         secondaryOverlaySwitch.setOnCheckedChangeListener((button, checked) -> {
             if (bindingUi) return;
@@ -799,7 +796,7 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
             AudioSpectrumSource.sync(this);
             LyricsDisplayService.setSettingsVisible(this, true);
         });
-        outputCard.addView(secondaryOverlaySwitch);
+        secondaryDisplayCard.addView(secondaryOverlaySwitch);
 
         LinearLayout startupCard = card();
         startupCard.addView(sectionLabel("启动与交互"));
@@ -821,6 +818,7 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
             if (bindingUi) return;
             AppPreferences.get(this).edit()
                     .putBoolean(AppPreferences.KEY_AUTO_START_OVERLAYS, checked).apply();
+            if (!checked) OverlayStartupReceiver.cancel();
             if (checked) {
                 boolean addedDefaultTarget = AppPreferences.ensureAutoStartOverlayTarget(this);
                 AppPreferences.setServiceStoppedByUser(this, false);
@@ -831,6 +829,17 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
             LyricsDisplayService.startOrRefresh(this);
         });
         startupCard.addView(autoStartSwitch);
+        MaterialButton delay = button("", false);
+        Runnable refreshDelay = () -> delay.setText("自启动延迟 · " + OverlayStartupReceiver.delaySeconds(this) + " 秒");
+        refreshDelay.run();
+        delay.setOnClickListener(v -> new MaterialAlertDialogBuilder(this).setTitle("开机 / 亮屏后延迟恢复")
+                .setItems(new String[]{"立即", "5 秒", "15 秒", "30 秒", "1 分钟", "2 分钟", "5 分钟"},
+                        (d, i) -> {
+                            OverlayStartupReceiver.cancel();
+                            AppPreferences.get(this).edit().putInt("startup_delay", new int[]{0,5,15,30,60,120,300}[i]).apply();
+                            refreshDelay.run();
+                        }).show());
+        startupCard.addView(delay, new LinearLayout.LayoutParams(-1, -2));
         MaterialSwitch returnToPlayer = toggle("轻触悬浮窗返回播放器",
                 "关闭时打开歌词伴侣；无法打开播放器时会自动回到歌词伴侣");
         returnToPlayer.setChecked(AppPreferences.tapOverlayReturnsToPlayer(this));
@@ -867,10 +876,11 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
         autoLaunchNote.setPadding(0, dp(8), 0, 0);
         autoLaunchNote.setLineSpacing(0f, 1.25f);
         startupCard.addView(autoLaunchNote);
-        addPlaybackControlToggles(startupCard);
+        addPlaybackControlToggles(mainDisplayCard);
 
         LinearLayout visibilityCard = card();
-        visibilityCard.addView(sectionLabel("可见性与特殊输出"));
+        visibilityCard.addView(sectionLabel("共用显示规则"));
+        addTopicDescription(visibilityCard, "管理主屏与副屏隐藏条件。顶部条和底部频谱可分别选择是否跟随主屏。");
         MaterialButton visibilityRules = button("悬浮窗隐藏与自动隐藏规则", true);
         visibilityRules.setOnClickListener(v -> startActivity(
                 new Intent(this, OverlayVisibilitySettingsActivity.class)));
@@ -878,17 +888,24 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
         visibilityRuleParams.topMargin = dp(10);
         visibilityCard.addView(visibilityRules, visibilityRuleParams);
 
-        MaterialSwitch topLyricStrip = toggle("通知栏显示歌词",
+        LinearLayout topDisplayCard = card();
+        topDisplayCard.addView(sectionLabel("顶部歌词条"));
+        addTopicDescription(topDisplayCard, "透明叠加在屏幕顶部，不是系统通知；需要悬浮窗权限。");
+        MaterialSwitch topLyricStrip = toggle("启用顶部歌词条",
                 "在桌面顶部透明显示双行歌词；需悬浮窗权限");
         topLyricStrip.setChecked(AppPreferences.topLyricStrip(this));
-        outputCard.addView(topLyricStrip);
+        topDisplayCard.addView(topLyricStrip);
+        addStripRule(topDisplayCard, "top_visibility");
         topLyricStrip.setOnCheckedChangeListener((button, checked) -> {
             AppPreferences.get(this).edit()
                     .putBoolean(AppPreferences.KEY_TOP_LYRIC_STRIP, checked).apply();
             if (checked && !canDrawOverlays()) showPermissionHomeHint("悬浮窗");
             AppPreferences.changed(this);
         });
-        MaterialSwitch bottomSpectrum = toggle("独立底部频谱条",
+        LinearLayout spectrumCard = card();
+        spectrumCard.addView(sectionLabel("独立底部频谱"));
+        addTopicDescription(spectrumCard, "固定在当前屏幕底边，与主屏歌词分开开关；外观沿用主屏的频谱参数。");
+        MaterialSwitch bottomSpectrum = toggle("启用底部频谱条",
                 "固定在屏幕底边，不随歌词悬浮窗移动；样式与主屏显示参数一致");
         bottomSpectrum.setChecked(AppPreferences.bottomSpectrum(this));
         bottomSpectrum.setOnCheckedChangeListener((button, checked) -> {
@@ -898,13 +915,18 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
             AppPreferences.changed(this);
             LyricsDisplayService.startOrRefresh(this);
         });
-        outputCard.addView(bottomSpectrum);
-        MaterialButton statusLyricSettings = button("通知栏歌词详细设置", false);
+        spectrumCard.addView(bottomSpectrum);
+        addStripRule(spectrumCard, "bottom_visibility");
+        addRealSpectrumRateSelector(spectrumCard);
+        addTopicLink(spectrumCard, "调整频谱外观", "打开主屏外观中的频谱参数", () -> startActivity(
+                new Intent(this, DisplaySettingsActivity.class)
+                        .putExtra(SettingsNavigator.EXTRA_QUERY, "频谱")));
+        MaterialButton statusLyricSettings = button("布局、字号与配色  ›", true);
         statusLyricSettings.setOnClickListener(v -> startActivity(
                 new Intent(this, StatusLyricSettingsActivity.class)));
         LinearLayout.LayoutParams statusLyricSettingsParams = new LinearLayout.LayoutParams(-1, dp(48));
         statusLyricSettingsParams.topMargin = dp(8);
-        visibilityCard.addView(statusLyricSettings, statusLyricSettingsParams);
+        topDisplayCard.addView(statusLyricSettings, statusLyricSettingsParams);
 
         MaterialButton stopService = button("关闭服务并退出", false);
         stopService.setOnClickListener(v -> confirmStopServiceAndExit());
@@ -912,8 +934,16 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
         stopServiceParams.topMargin = dp(12);
         startupCard.addView(stopService, stopServiceParams);
 
-        LinearLayout screenCard = card();
-        screenCard.addView(sectionLabel("副屏与位置"));
+        addStyleSelector(mainDisplayCard, "主屏样式", DisplaySlotRegistry.MAIN_SLOT);
+        addTopicLink(mainDisplayCard, "编辑主屏外观", "实时预览 · 尺寸 · 字号 · 颜色 · 样式专属设置", () -> openSlotSettings(DisplaySlotRegistry.MAIN_SLOT));
+        onboardingTargets.put("display_settings", mainDisplayCard.getChildAt(mainDisplayCard.getChildCount() - 1));
+        MaterialButton fullscreenLyrics = button("全屏展示主屏样式", false);
+        fullscreenLyrics.setOnClickListener(v -> startActivity(new Intent(this, FullscreenLyricsActivity.class)));
+        mainDisplayCard.addView(fullscreenLyrics, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout screenCard = secondaryDisplayCard;
+        addStyleSelector(screenCard, "副屏样式", DisplaySlotRegistry.SECONDARY_SLOT);
+        addTopicLink(screenCard, "编辑副屏外观", "副屏独立保存，不修改主屏；更多屏幕在下方分别管理", () -> openSlotSettings(DisplaySlotRegistry.SECONDARY_SLOT));
         TextView displayLabel = text("投屏屏幕", 13, 0xFF93A4B9, true);
         displayLabel.setPadding(0, dp(14), 0, dp(5));
         screenCard.addView(displayLabel);
@@ -960,63 +990,10 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
         screenCard.addView(joystickView, joystickParams);
         addSecondaryPositionStepper(screenCard);
 
-        LinearLayout styleCard = card();
-        styleCard.addView(sectionLabel("主屏 / 副屏 / 其它屏幕样式"));
-        addStyleSelector(styleCard, "主屏悬浮窗样式", DisplaySlotRegistry.MAIN_SLOT);
-        addStyleSelector(styleCard, "副屏歌词样式", DisplaySlotRegistry.SECONDARY_SLOT);
-        extraStyleHost = new LinearLayout(this);
-        extraStyleHost.setOrientation(LinearLayout.VERTICAL);
-        styleCard.addView(extraStyleHost);
-        MaterialButton fullscreenLyrics = button("全屏展示主屏样式", true);
-        fullscreenLyrics.setOnClickListener(v -> startActivity(
-                new Intent(this, FullscreenLyricsActivity.class)));
-        LinearLayout.LayoutParams fullscreenParams = new LinearLayout.LayoutParams(-1, dp(50));
-        fullscreenParams.topMargin = dp(10);
-        styleCard.addView(fullscreenLyrics, fullscreenParams);
-        mainRefinedSettingsButton = button("主屏 Refined Now Playing 详细设置", false);
-        mainRefinedSettingsButton.setOnClickListener(v -> {
-            startActivity(new Intent(this, RefinedSettingsActivity.class));
-        });
-        LinearLayout.LayoutParams defaultSettingsParams = new LinearLayout.LayoutParams(-1, dp(50));
-        defaultSettingsParams.topMargin = dp(10);
-        styleCard.addView(mainRefinedSettingsButton, defaultSettingsParams);
-        secondaryRefinedSettingsButton = button("\u526f\u5c4f Refined Now Playing \u8be6\u7ec6\u8bbe\u7f6e", false);
-        secondaryRefinedSettingsButton.setOnClickListener(v -> {
-            startActivity(new Intent(this, RefinedSettingsActivity.class)
-                    .putExtra(RefinedSettingsActivity.EXTRA_SECONDARY, true));
-        });
-        styleCard.addView(secondaryRefinedSettingsButton, new LinearLayout.LayoutParams(-1, dp(50)));
-        mainCompactSettingsButton = button("主屏紧凑歌词详细设置", false);
-        mainCompactSettingsButton.setOnClickListener(v -> startActivity(
-                new Intent(this, CompactSettingsActivity.class)));
-        LinearLayout.LayoutParams compactMainParams = new LinearLayout.LayoutParams(-1, dp(50));
-        compactMainParams.topMargin = dp(10);
-        styleCard.addView(mainCompactSettingsButton, compactMainParams);
-        secondaryCompactSettingsButton = button("副屏紧凑歌词详细设置", false);
-        secondaryCompactSettingsButton.setOnClickListener(v -> startActivity(
-                new Intent(this, CompactSettingsActivity.class)
-                        .putExtra(CompactSettingsActivity.EXTRA_SECONDARY, true)));
-        styleCard.addView(secondaryCompactSettingsButton, new LinearLayout.LayoutParams(-1, dp(50)));
-        mainFoliaSettingsButton = button("主屏 Folia 详细设置", false);
-        mainFoliaSettingsButton.setOnClickListener(v -> startActivity(
-                new Intent(this, FoliaSettingsActivity.class)));
-        styleCard.addView(mainFoliaSettingsButton, new LinearLayout.LayoutParams(-1, dp(50)));
-        secondaryFoliaSettingsButton = button("副屏 Folia 详细设置", false);
-        secondaryFoliaSettingsButton.setOnClickListener(v -> startActivity(
-                new Intent(this, FoliaSettingsActivity.class)
-                        .putExtra(FoliaSettingsActivity.EXTRA_SECONDARY, true)));
-        styleCard.addView(secondaryFoliaSettingsButton, new LinearLayout.LayoutParams(-1, dp(50)));
-        updateRefinedSettingsVisibility();
-        addDisplaySettingsLaunchers(styleCard);
-
         LinearLayout appearanceCard = card();
-        appearanceCard.addView(sectionLabel("颜色、主题与字体"));
+        appearanceCard.addView(sectionLabel("应用主题与字体"));
+        addTopicDescription(appearanceCard, "应用级外观；歌词颜色和描边请在对应显示对象的外观编辑器中调整。");
         addThemeSelector(appearanceCard);
-        MaterialButton colors = button("歌词颜色、描边与频谱颜色", true);
-        colors.setOnClickListener(v -> startActivity(new Intent(this, ColorSettingsActivity.class)));
-        LinearLayout.LayoutParams colorParams = new LinearLayout.LayoutParams(-1, dp(48));
-        colorParams.topMargin = dp(10);
-        appearanceCard.addView(colors, colorParams);
         addGlobalFontControls(appearanceCard);
 
         LinearLayout updateCard = card();
@@ -1036,6 +1013,8 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
         historyParams.leftMargin = dp(10);
         updateButtons.addView(versionHistory, historyParams);
         updateCard.addView(updateButtons);
+        addTopicLink(updateCard, "GitHub 发布页", "更新检查失败时可在这里手动下载或查看历史版本",
+                () -> openUrl(SOURCE_REPOSITORY_URL + "/releases"));
         // 有用户反馈「只能下载、不弹安装」：留一个手动入口，省得重新下载一遍。
         MaterialButton openDownloadedApk = button("打开已下载的安装包", false);
         openDownloadedApk.setOnClickListener(v -> AppUpdater.openDownloadedApk(this,
@@ -1133,6 +1112,7 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
         musicStatus.setLineSpacing(0f, 1.2f);
         musicStatus.setPadding(0, dp(9), 0, 0);
         stateCard.addView(musicStatus);
+        addTopicLink(stateCard, "车机兼容性自检", "检查权限、监听器、播放进度和可见屏幕，可复制结果", this::showCompatibility);
         MaterialButton rematchLyrics = button("修正歌曲信息并重新匹配", false);
         onboardingTargets.put("diagnosis", rematchLyrics);
         rematchLyrics.setOnClickListener(v -> showLyricRematchDialog());
@@ -1162,69 +1142,43 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
         stateCard.addView(matchDiagnosticsButton, matchDiagnosticsParams);
 
         LinearLayout settingsModeCard = buildSettingsModeCard();
-        LinearLayout quickControlCard = buildQuickControlCard();
-        LinearLayout displayDirectoryCard = buildDisplayDirectoryCard();
-
         LinearLayout homePage = sectionPage();
         homePage.addView(permissionShortcut, new LinearLayout.LayoutParams(-1, -2));
-        LinearLayout switches = conciseSettingsMode ? quickControlCard : outputCard;
-        if (useSideNavigation()) {
-            LinearLayout placement = sectionPage();
-            addSettingsNavPlacementSelector(placement);
-            placement.setVisibility(View.GONE);
-            MaterialButton adjustNavigation = button("调整分类栏位置", false);
-            adjustNavigation.setOnClickListener(v -> {
-                boolean expand = placement.getVisibility() != View.VISIBLE;
-                placement.setVisibility(expand ? View.VISIBLE : View.GONE);
-                adjustNavigation.setText(expand ? "收起分类栏设置" : "调整分类栏位置");
-            });
-            switches.addView(adjustNavigation, new LinearLayout.LayoutParams(-1, -2));
-            switches.addView(placement);
-        }
-        if (useSideNavigation() && getResources().getConfiguration().screenWidthDp >= 800) {
+        LinearLayout destinations = buildDisplayOverviewCard();
+        if (useSideNavigation() && getResources().getConfiguration().screenWidthDp >= 900) {
             LinearLayout dashboard = new LinearLayout(this);
             dashboard.setBaselineAligned(false);
-            dashboard.addView(previewCard, new LinearLayout.LayoutParams(0, -2, 1.35f));
+            dashboard.addView(previewCard, new LinearLayout.LayoutParams(0, -2, 1.2f));
             LinearLayout.LayoutParams controls = new LinearLayout.LayoutParams(0, -2, 1f);
             controls.leftMargin = dp(14);
-            dashboard.addView(switches, controls);
+            dashboard.addView(destinations, controls);
             homePage.addView(dashboard, cardMargins());
         } else {
             homePage.addView(previewCard, cardMargins());
-            homePage.addView(switches, cardMargins());
+            homePage.addView(destinations, cardMargins());
+        }
+
+        if (useSideNavigation()) {
+            LinearLayout navigationCard = card();
+            MaterialButton adjustNavigation = button("分类栏被遮挡？调整位置与留白", false);
+            LinearLayout placement = sectionPage();
+            addSettingsNavPlacementSelector(placement);
+            placement.setVisibility(View.GONE);
+            adjustNavigation.setOnClickListener(v -> placement.setVisibility(
+                    placement.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
+            navigationCard.addView(adjustNavigation, new LinearLayout.LayoutParams(-1, -2));
+            navigationCard.addView(placement);
+            homePage.addView(navigationCard, cardMargins());
         }
 
         LinearLayout displayPage = sectionPage();
-        if (conciseSettingsMode) {
-            TextView hint = text("先调整尺寸、字号与不透明度；外观和交互选项可在设置页内按分类查找。", 13,
-                    0xFF8392A8, false);
-            hint.setPadding(0, dp(10), 0, dp(4));
-            displayPage.addView(hint);
-            displayPage.addView(buildQuickDisplayCard(), cardMargins());
-        } else if (useSideNavigation()) {
-            LinearLayout displayColumns = new LinearLayout(this);
-            displayColumns.setOrientation(LinearLayout.HORIZONTAL);
-            displayColumns.setBaselineAligned(false);
-            LinearLayout leftColumn = sectionPage();
-            LinearLayout rightColumn = sectionPage();
-            leftColumn.addView(displayDirectoryCard, cardMargins());
-            leftColumn.addView(screenCard, cardMargins());
-            leftColumn.addView(visibilityCard, cardMargins());
-            rightColumn.addView(styleCard, cardMargins());
-            rightColumn.addView(appearanceCard, cardMargins());
-            displayColumns.addView(leftColumn, new LinearLayout.LayoutParams(0, -2, 1f));
-            LinearLayout.LayoutParams rightColumnParams =
-                    new LinearLayout.LayoutParams(0, -2, 1f);
-            rightColumnParams.leftMargin = dp(14);
-            displayColumns.addView(rightColumn, rightColumnParams);
-            displayPage.addView(displayColumns, new LinearLayout.LayoutParams(-1, -2));
-        } else {
-            displayPage.addView(displayDirectoryCard, cardMargins());
-            displayPage.addView(screenCard, cardMargins());
-            displayPage.addView(visibilityCard, cardMargins());
-            displayPage.addView(styleCard, cardMargins());
-            displayPage.addView(appearanceCard, cardMargins());
-        }
+        displayHub = new DisplaySettingsHub(this, displayTarget);
+        displayHub.addPanel(DisplaySettingsRoute.Target.MAIN, mainDisplayCard);
+        displayHub.addPanel(DisplaySettingsRoute.Target.SECONDARY, secondaryDisplayCard);
+        displayHub.addPanel(DisplaySettingsRoute.Target.TOP, topDisplayCard);
+        displayHub.addPanel(DisplaySettingsRoute.Target.SPECTRUM, spectrumCard);
+        displayPage.addView(displayHub, new LinearLayout.LayoutParams(-1, -2));
+        displayPage.addView(visibilityCard, cardMargins());
 
         LinearLayout lyricsPage = sectionPage();
         lyricsPage.addView(lyricCard, cardMargins());
@@ -1234,6 +1188,7 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
         systemPage.addView(accessCard, cardMargins());
         systemPage.addView(settingsModeCard, cardMargins());
         systemPage.addView(buildResourceProfileCard(), cardMargins());
+        systemPage.addView(appearanceCard, cardMargins());
         if (conciseSettingsMode) {
             systemPage.addView(updateCard, cardMargins());
         } else {
@@ -1268,8 +1223,8 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
         LinearLayout card = card();
         card.addView(sectionLabel("设置模式"));
         TextView summary = text(conciseSettingsMode
-                        ? "精简模式：只显示日常开关和常用入口。"
-                        : "完整模式：显示全部显示、样式、颜色与系统选项。",
+                        ? "精简模式：收起不常用的应用管理项；全部显示对象与隐藏规则仍可访问。"
+                        : "完整模式：额外显示启动、数据管理、反馈与开源信息；显示入口保持不变。",
                 13, 0xFFD8E1EE, false);
         summary.setPadding(0, dp(8), 0, dp(10));
         summary.setLineSpacing(0f, 1.18f);
@@ -1398,53 +1353,93 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
         }
     }
 
-    private LinearLayout buildDisplayDirectoryCard() {
+    private LinearLayout buildDisplayOverviewCard() {
         LinearLayout card = card();
-        card.addView(sectionLabel("按显示对象直达"));
-        TextView summary = text("先选要改的对象；主屏与副屏的参数互不影响。",
-                13, 0xFFD8E1EE, false);
-        summary.setPadding(0, dp(8), 0, dp(10));
-        card.addView(summary);
-
-        LinearLayout screenRow = new LinearLayout(this);
-        screenRow.setOrientation(LinearLayout.HORIZONTAL);
-        MaterialButton main = button("主屏参数", true);
-        onboardingTargets.put("display_settings", main);
-        main.setOnClickListener(v -> startActivity(new Intent(this, DisplaySettingsActivity.class)
-                .putExtra(DisplaySettingsActivity.EXTRA_SECONDARY, false)));
-        screenRow.addView(main, weightedButton());
-        MaterialButton secondary = button("副屏参数", false);
-        secondary.setOnClickListener(v -> startActivity(new Intent(this, DisplaySettingsActivity.class)
-                .putExtra(DisplaySettingsActivity.EXTRA_SECONDARY, true)));
-        LinearLayout.LayoutParams secondaryParams = weightedButton();
-        secondaryParams.leftMargin = dp(10);
-        screenRow.addView(secondary, secondaryParams);
-        card.addView(screenRow);
-
-        extraDisplayDirectoryHost = new LinearLayout(this);
-        extraDisplayDirectoryHost.setOrientation(LinearLayout.VERTICAL);
-        card.addView(extraDisplayDirectoryHost);
-
-        LinearLayout detailRow = new LinearLayout(this);
-        detailRow.setOrientation(LinearLayout.HORIZONTAL);
-        MaterialButton topLyric = button("顶部歌词条", false);
-        topLyric.setOnClickListener(v -> startActivity(
-                new Intent(this, StatusLyricSettingsActivity.class)));
-        detailRow.addView(topLyric, weightedButton());
-        MaterialButton colors = button("颜色与描边", false);
-        colors.setOnClickListener(v -> startActivity(new Intent(this, ColorSettingsActivity.class)));
-        LinearLayout.LayoutParams colorsParams = weightedButton();
-        colorsParams.leftMargin = dp(10);
-        detailRow.addView(colors, colorsParams);
-        LinearLayout.LayoutParams detailRowParams = new LinearLayout.LayoutParams(-1, dp(48));
-        detailRowParams.topMargin = dp(8);
-        card.addView(detailRow, detailRowParams);
-
-        TextView map = text("继续向下：副屏与位置 · 样式参数 · 颜色与字体 · 隐藏规则",
-                12, 0xFF8392A8, false);
-        map.setPadding(0, dp(10), 0, 0);
-        card.addView(map);
+        card.addView(sectionLabel("显示状态"));
+        addTopicDescription(card, "点选显示对象，统一管理它的开关、外观与位置。");
+        for (DisplaySettingsRoute.Target target : DisplaySettingsRoute.Target.values()) {
+            MaterialButton link = button(target.title + "  ›", false);
+            link.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            link.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
+            link.setOnClickListener(v -> openDisplayTarget(target));
+            card.addView(link, new LinearLayout.LayoutParams(-1, -2));
+            overviewLinks.put(target, link);
+        }
         return card;
+    }
+
+    private void openDisplayTarget(DisplaySettingsRoute.Target target) {
+        displayTarget = target;
+        if (displayHub != null) displayHub.select(target);
+        selectSection(1);
+        if (mainScroll != null) mainScroll.post(() -> mainScroll.scrollTo(0, 0));
+    }
+
+    private void addTopicDescription(LinearLayout parent, String description) {
+        TextView note = text(description, 13, 0xFF91A1B7, false);
+        note.setLineSpacing(0f, 1.2f);
+        note.setPadding(0, dp(8), 0, dp(10));
+        parent.addView(note);
+    }
+
+    private void addStripRule(LinearLayout parent, String key) {
+        String[] labels = {"跟随主屏隐藏规则", "跟随主屏，且仅播放时显示", "独立 · 仅播放时显示", "独立 · 常显"};
+        String[] values = {"follow", "follow_playing", "playing", "always"};
+        MaterialButton rule = button("", false);
+        Runnable refresh = () -> {
+            int index = java.util.Arrays.asList(values).indexOf(AppPreferences.get(this).getString(key, "follow"));
+            rule.setText("显示条件 · " + labels[Math.max(0, index)]);
+        };
+        refresh.run();
+        rule.setOnClickListener(v -> new MaterialAlertDialogBuilder(this).setTitle("显示条件")
+                .setItems(labels, (d, i) -> {
+                    AppPreferences.get(this).edit().putString(key, values[i]).apply();
+                    refresh.run();
+                    AppPreferences.changed(this);
+                }).show());
+        parent.addView(rule, new LinearLayout.LayoutParams(-1, -2));
+        addTopicDescription(parent, "独立模式不受主屏应用名单、暂停宽限和无歌词隐藏规则影响。");
+    }
+
+    private void addTopicLink(LinearLayout parent, String title, String summary, Runnable action) {
+        addTopicDescription(parent, summary);
+        MaterialButton link = button(title + "  ›", true);
+        link.setOnClickListener(v -> action.run());
+        parent.addView(link, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private void refreshDisplayDestinations() {
+        if (displayHub == null) return;
+        for (DisplaySettingsRoute.Target target : DisplaySettingsRoute.Target.values()) {
+            boolean enabled;
+            String detail;
+            switch (target) {
+                case SECONDARY:
+                    enabled = AppPreferences.secondaryEnabled(this);
+                    detail = "选择屏幕与位置";
+                    break;
+                case TOP:
+                    enabled = AppPreferences.topLyricStrip(this);
+                    detail = "布局与字号";
+                    break;
+                case SPECTRUM:
+                    enabled = AppPreferences.bottomSpectrum(this);
+                    detail = "独立频谱条";
+                    break;
+                default:
+                    enabled = AppPreferences.mainEnabled(this);
+                    detail = DisplaySettingsActivity.styleName(AppPreferences.overlayStyle(this, false));
+                    break;
+            }
+            String status = (enabled ? "开关已开启" : "开关已关闭") + " · " + detail;
+            displayHub.setStatus(target, status);
+            MaterialButton link = overviewLinks.get(target);
+            if (link != null) {
+                String label = target.title + "  ›\n" + status;
+                if (!label.contentEquals(link.getText())) link.setText(label);
+                link.setContentDescription(target.title + "，" + status + "，进入显示管理");
+            }
+        }
     }
 
     private void switchSettingsMode(boolean concise) {
@@ -1452,70 +1447,6 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
         AppPreferences.setConciseSettingsMode(this, concise);
         selectedSection = 0;
         recreate();
-    }
-
-    /** A deliberately small surface for users who only need to turn lyrics on and adjust them. */
-    private LinearLayout buildQuickControlCard() {
-        LinearLayout card = card();
-        card.addView(sectionLabel("歌词显示"));
-        MaterialSwitch mainToggle = quickOverlayToggle("主屏悬浮歌词", AppPreferences.KEY_MAIN_OVERLAY,
-                AppPreferences.mainEnabled(this), "");
-        onboardingTargets.put("quick_main", mainToggle);
-        card.addView(mainToggle);
-        card.addView(text("副屏和顶部条可在完整模式中管理。", 12, 0xFF8392A8, false));
-        MaterialButton allSettings = button("查看全部设置（颜色、样式、频谱等）", false);
-        allSettings.setOnClickListener(v -> switchToCompleteDisplaySettings());
-        LinearLayout.LayoutParams allSettingsParams = new LinearLayout.LayoutParams(-1, dp(48));
-        allSettingsParams.topMargin = dp(8);
-        card.addView(allSettings, allSettingsParams);
-        return card;
-    }
-
-    private LinearLayout buildQuickDisplayCard() {
-        LinearLayout card = card();
-        card.addView(sectionLabel("日常显示调整"));
-        TextView summary = text("尺寸、字号和透明度是最常需要改动的参数；主屏与副屏互不影响。", 13,
-                0xFFD8E1EE, false);
-        summary.setPadding(0, dp(8), 0, dp(10));
-        card.addView(summary);
-        MaterialButton main = button("调整主屏显示", true);
-        onboardingTargets.put("display_settings", main);
-        main.setOnClickListener(v -> startActivity(new Intent(this, QuickDisplaySettingsActivity.class)));
-        card.addView(main, new LinearLayout.LayoutParams(-1, dp(48)));
-        MaterialButton visibility = button("悬浮窗隐藏与自动隐藏规则", false);
-        visibility.setOnClickListener(v -> startActivity(
-                new Intent(this, OverlayVisibilitySettingsActivity.class)));
-        LinearLayout.LayoutParams visibilityParams = new LinearLayout.LayoutParams(-1, dp(48));
-        visibilityParams.topMargin = dp(8);
-        card.addView(visibility, visibilityParams);
-        MaterialButton complete = button("需要更多显示设置", false);
-        complete.setOnClickListener(v -> switchToCompleteDisplaySettings());
-        LinearLayout.LayoutParams completeParams = new LinearLayout.LayoutParams(-1, dp(48));
-        completeParams.topMargin = dp(8);
-        card.addView(complete, completeParams);
-        // A HUD next to the driving display is a display-object question, so it lives with the
-        // per-display parameters rather than in the everyday card.
-        return card;
-    }
-
-    private void switchToCompleteDisplaySettings() {
-        AppPreferences.setConciseSettingsMode(this, false);
-        selectedSection = 1;
-        recreate();
-    }
-
-    private MaterialSwitch quickOverlayToggle(String title, String key, boolean enabled,
-                                               String description) {
-        MaterialSwitch toggle = toggle(title, description);
-        toggle.setChecked(enabled);
-        toggle.setOnCheckedChangeListener((button, checked) -> {
-            AppPreferences.get(this).edit().putBoolean(key, checked).apply();
-            if (checked && !canDrawOverlays()) showPermissionHomeHint("悬浮窗");
-            AppPreferences.setServiceStoppedByUser(this, false);
-            AppPreferences.changed(this);
-            AudioSpectrumSource.sync(this);
-        });
-        return toggle;
     }
 
     private LinearLayout sectionPage() {
@@ -1575,9 +1506,7 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
     }
 
     private String sectionTitle(int section) {
-        if (!conciseSettingsMode) return SECTION_TITLES[section];
-        String[] titles = {"每天会用", "日常显示调整", "歌词与匹配", "权限与更新"};
-        return titles[section];
+        return SECTION_TITLES[section];
     }
 
     private String navigationLabel(int section) {
@@ -1585,14 +1514,7 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
     }
 
     private String sectionDescription(int section) {
-        if (!conciseSettingsMode) return SECTION_DESCRIPTIONS[section];
-        String[] descriptions = {
-                "开关主屏、副屏或顶部歌词，并快速进入日常调整",
-                "调整主屏外观，或设置悬浮窗的隐藏规则",
-                "选择歌词来源并查看当前播放状态",
-                "完成权限、查看更新；诊断与更多选项在完整模式中提供"
-        };
-        return descriptions[section];
+        return SECTION_DESCRIPTIONS[section];
     }
 
     private void confirmStopServiceAndExit() {
@@ -1638,7 +1560,7 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
                 if (values[position].equals(
                         AppPreferences.overlayStyle(styleContext, secondary))) return;
                 AppPreferences.setOverlayStyle(styleContext, secondary, values[position]);
-                updateRefinedSettingsVisibility();
+                refreshDisplayDestinations();
                 if (!secondary) refreshPreview();
                 AppPreferences.changed(MainActivity.this);
                 if (!secondary) recreate();
@@ -1654,57 +1576,6 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
                 12, 0xFF74869D, false);
         help.setPadding(0, dp(5), 0, 0);
         parent.addView(help);
-    }
-
-    private void updateRefinedSettingsVisibility() {
-        if (mainFoliaSettingsButton != null) {
-            mainFoliaSettingsButton.setText("主屏 " + FoliaModeCatalog.labelForStyle(
-                    AppPreferences.overlayStyle(this, false)) + " 详细设置");
-            mainFoliaSettingsButton.setVisibility(FoliaModeCatalog.settingsVisible(
-                    DisplaySlotRegistry.MAIN_SLOT, AppPreferences.overlayStyle(this, false))
-                    ? View.VISIBLE : View.GONE);
-        }
-        if (secondaryFoliaSettingsButton != null) {
-            secondaryFoliaSettingsButton.setText("副屏 " + FoliaModeCatalog.labelForStyle(
-                    AppPreferences.overlayStyle(this, true)) + " 详细设置");
-            secondaryFoliaSettingsButton.setVisibility(FoliaModeCatalog.settingsVisible(
-                    DisplaySlotRegistry.SECONDARY_SLOT, AppPreferences.overlayStyle(this, true))
-                    ? View.VISIBLE : View.GONE);
-        }
-        if (mainRefinedSettingsButton != null) {
-            mainRefinedSettingsButton.setVisibility("refined".equals(AppPreferences.overlayStyle(this, false))
-                    ? View.VISIBLE : View.GONE);
-        }
-        if (secondaryRefinedSettingsButton != null) {
-            secondaryRefinedSettingsButton.setVisibility("refined".equals(AppPreferences.overlayStyle(this, true))
-                    ? View.VISIBLE : View.GONE);
-        }
-        if (mainCompactSettingsButton != null) {
-            mainCompactSettingsButton.setVisibility("compact".equals(AppPreferences.overlayStyle(this, false))
-                    ? View.VISIBLE : View.GONE);
-        }
-        if (secondaryCompactSettingsButton != null) {
-            secondaryCompactSettingsButton.setVisibility("compact".equals(AppPreferences.overlayStyle(this, true))
-                    ? View.VISIBLE : View.GONE);
-        }
-        for (ExtraStyleRow row : extraStyleRows) {
-            String style = AppPreferences.overlayStyle(new DisplaySlotContext(this, row.slot), true);
-            row.refined.setVisibility("refined".equals(style) ? View.VISIBLE : View.GONE);
-            row.compact.setVisibility("compact".equals(style) ? View.VISIBLE : View.GONE);
-        }
-    }
-
-    /** One extra screen's style picker and the shortcuts that belong to the style it is on. */
-    private static final class ExtraStyleRow {
-        final int slot;
-        final MaterialButton refined;
-        final MaterialButton compact;
-
-        ExtraStyleRow(int slot, MaterialButton refined, MaterialButton compact) {
-            this.slot = slot;
-            this.refined = refined;
-            this.compact = compact;
-        }
     }
 
     private void addLyricCatalogSelector(LinearLayout parent,
@@ -1920,12 +1791,19 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
         autoStartSwitch.setChecked(AppPreferences.autoStartOverlays(this));
         autoLaunchPlayerSwitch.setChecked(AppPreferences.autoLaunchPlayer(this));
         bindingUi = false;
-        updateRefinedSettingsVisibility();
+        refreshDisplayDestinations();
     }
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions,
                                                       int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == 2423) {
+            LyricsCompanionApp.applyMaterialTheme(AppPreferences.resolvedThemeMode(this));
+            AppPreferences.changed(this);
+            refreshPreview();
+            refreshSolarStatus();
+            return;
+        }
         if (requestCode == REQUEST_RECORD_AUDIO || requestCode == REQUEST_BLUETOOTH_CONNECT
                 || requestCode == 101) {
             AudioSpectrumSource.sync(this);
@@ -1942,8 +1820,62 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
         }
     }
 
+    private void showCompatibility() {
+        boolean access = hasNotificationAccess();
+        boolean lost = !access && AppPreferences.get(this).getBoolean("diagnostic_had_access", false);
+        MusicSnapshot track = MusicStateStore.snapshot(0);
+        long age = MusicStateStore.progressEvidenceAge();
+        StringBuilder report = new StringBuilder("歌词伴侣 · 车机兼容性自检\nAndroid ")
+                .append(Build.VERSION.RELEASE).append(" · API ").append(Build.VERSION.SDK_INT)
+                .append(canDrawOverlays() ? "\n✓ 已授予悬浮窗权限" : "\n× 请先授予悬浮窗权限")
+                .append(access ? "\n✓ 已授予通知读取权限" : lost
+                        ? "\n× 此前有通知读取权限，当前已失效。请检查重启后是否被系统重置"
+                        : "\n× 尚无通知读取权限。系统入口不可用时可查看常见问题")
+                .append("\n监听器 · ").append(access ? listenerState(true) : "未授权")
+                .append("\n读取方式 · ").append(backendDescription())
+                .append("\n媒体会话数 · ").append(MusicNotificationListener.getLastSessionCount())
+                .append(ForegroundAppDetector.hasUsageAccess(this) ? "\n✓ 可读取前台应用"
+                        : "\n○ 未授权使用情况访问，按应用切换样式可能不可用");
+        if (track.active) {
+            report.append("\n✓ 已收到歌曲信息");
+            if (age >= 0) report.append("\n最近播放进度信号 · ").append(age / 1000L).append(" 秒前");
+            else report.append("\n○ 暂无播放进度信号，歌词可能无法同步");
+            report.append(track.lyricAvailable ? "\n✓ 已取得歌词" :
+                    track.lyricLoaded ? "\n× 未匹配到歌词，可尝试修正歌曲信息" : "\n○ 正在匹配歌词");
+        } else {
+            report.append("\n○ 暂无歌曲信息。请播放后重试，原车播放器可能没有提供可读取的会话");
+        }
+        DisplayManager manager = (DisplayManager) getSystemService(DISPLAY_SERVICE);
+        int count = 0;
+        if (manager != null) for (Display screen : manager.getDisplays()) {
+            if (screen.getDisplayId() == Display.DEFAULT_DISPLAY || !screen.isValid()) continue;
+            count++;
+            android.graphics.Point pixels = new android.graphics.Point();
+            screen.getRealSize(pixels);
+            report.append("\n屏幕 ").append(screen.getDisplayId()).append(" · ")
+                    .append(pixels.x).append(" × ").append(pixels.y)
+                    .append((screen.getFlags() & Display.FLAG_PRIVATE) != 0 ? " · 私有" : "");
+        }
+        report.append(count == 0 ? "\n○ 未枚举到副屏，请在仪表导航打开后重试"
+                : "\n○ 屏幕可见不代表系统允许绘制，请在副屏设置中实测");
+        String result = report.toString();
+        new MaterialAlertDialogBuilder(this).setTitle("车机兼容性自检").setMessage(result)
+                .setPositiveButton("复制报告", (dialog, which) -> {
+                    android.content.ClipboardManager clipboard = (android.content.ClipboardManager)
+                            getSystemService(CLIPBOARD_SERVICE);
+                    if (clipboard != null) clipboard.setPrimaryClip(android.content.ClipData.newPlainText("自检报告", result));
+                }).setNeutralButton("重新检查", (d, w) -> showCompatibility())
+                .setNegativeButton("关闭", null).show();
+    }
+
     private void refreshStatus() {
+        refreshSolarStatus();
+        refreshDisplayDestinations();
         boolean notificationAccess = hasNotificationAccess();
+        boolean previouslyGranted = AppPreferences.get(this).getBoolean("diagnostic_had_access", false);
+        if (notificationAccess && !previouslyGranted) {
+            AppPreferences.get(this).edit().putBoolean("diagnostic_had_access", true).apply();
+        }
         boolean overlay = canDrawOverlays();
         MusicSnapshot track = MusicStateStore.snapshot(0);
         playbackSummary.setText(track.active
@@ -1966,7 +1898,7 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
         boolean usageAccess = ForegroundAppDetector.hasUsageAccess(this);
         boolean installUpdates = InstallPermission.canInstallUpdates(this);
         String listenerState = listenerState(notificationAccess);
-        permissionStatus.setText("通知读取  " + (notificationAccess ? "已授权" : "未授权")
+        permissionStatus.setText("通知读取  " + (notificationAccess ? "已授权" : previouslyGranted ? "授权已失效，请重新开启" : "未授权")
                 + "     监听器  " + listenerState
                 + "     悬浮窗  " + permissionState(overlay)
                 + "\n录音频谱  " + permissionState(recordAudio)
@@ -2072,7 +2004,7 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
      * the screens after it never move.
      */
     private void refreshExtraDisplayChoices() {
-        if (extraDisplayHost == null && extraDisplayDirectoryHost == null) return;
+        if (extraDisplayHost == null) return;
         List<DisplaySlotRegistry.Entry> entries =
                 new ArrayList<>(DisplaySlotRegistry.entries(this));
         List<Display> connected = new ArrayList<>();
@@ -2124,71 +2056,9 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
             }
         }
 
-        if (extraDisplayDirectoryHost != null) {
-            extraDisplayDirectoryHost.removeAllViews();
-            for (int index = 0; index < entries.size(); index++) {
-                DisplaySlotRegistry.Entry entry = entries.get(index);
-                if (!entry.enabled) continue;
-                int slot = DisplaySlotRegistry.slotFor(index);
-                MaterialButton button = button(DisplaySlotRegistry.slotLabel(this, slot) + "参数",
-                        false);
-                button.setOnClickListener(v -> openSlotSettings(slot));
-                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(48));
-                params.topMargin = dp(8);
-                extraDisplayDirectoryHost.addView(button, params);
-            }
-        }
-
-        refreshExtraStyleSelectors(entries);
         refreshJoystickTarget(entries);
-        for (View host : new View[]{extraDisplayHost, extraDisplayDirectoryHost, extraStyleHost, joystickTargetHost}) {
+        for (View host : new View[]{extraDisplayHost, joystickTargetHost}) {
             CustomFontStore.applyToViewTree(this, host);
-        }
-    }
-
-    /**
-     * One style picker per extra screen, each writing into that screen's own store, plus the
-     * shortcut to its style-specific page while that style is selected.
-     */
-    private void refreshExtraStyleSelectors(List<DisplaySlotRegistry.Entry> entries) {
-        if (extraStyleHost == null) return;
-        extraStyleHost.removeAllViews();
-        extraStyleRows.clear();
-        for (int index = 0; index < entries.size(); index++) {
-            DisplaySlotRegistry.Entry entry = entries.get(index);
-            if (!entry.enabled) continue;
-            final int slot = DisplaySlotRegistry.slotFor(index);
-            String label = DisplaySlotRegistry.slotLabel(this, slot);
-            addStyleSelector(extraStyleHost, label + "样式", slot);
-
-            final Context styleContext = new DisplaySlotContext(this, slot);
-            MaterialButton refined = button(label + " Refined Now Playing 详细设置", false);
-            refined.setOnClickListener(v -> startActivity(
-                    new Intent(this, RefinedSettingsActivity.class)
-                            .putExtra(RefinedSettingsActivity.EXTRA_SECONDARY, true)
-                            .putExtra(DisplaySlotContext.EXTRA_SLOT, slot)));
-            LinearLayout.LayoutParams refinedParams = new LinearLayout.LayoutParams(-1, dp(50));
-            refinedParams.topMargin = dp(10);
-            extraStyleHost.addView(refined, refinedParams);
-
-            MaterialButton compact = button(label + "紧凑歌词详细设置", false);
-            compact.setOnClickListener(v -> startActivity(
-                    new Intent(this, CompactSettingsActivity.class)
-                            .putExtra(CompactSettingsActivity.EXTRA_SECONDARY, true)
-                            .putExtra(DisplaySlotContext.EXTRA_SLOT, slot)));
-            extraStyleHost.addView(compact, new LinearLayout.LayoutParams(-1, dp(50)));
-
-            MaterialButton display = button(label + "显示参数", false);
-            display.setOnClickListener(v -> openSlotSettings(slot));
-            LinearLayout.LayoutParams displayParams = new LinearLayout.LayoutParams(-1, dp(50));
-            displayParams.topMargin = dp(10);
-            extraStyleHost.addView(display, displayParams);
-
-            ExtraStyleRow row = new ExtraStyleRow(slot, refined, compact);
-            extraStyleRows.add(row);
-            String style = AppPreferences.overlayStyle(styleContext, true);
-            refined.setVisibility("refined".equals(style) ? View.VISIBLE : View.GONE);
-            compact.setVisibility("compact".equals(style) ? View.VISIBLE : View.GONE);
         }
     }
 
@@ -2445,6 +2315,64 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
         return "已选播放器：" + installed.label;
     }
 
+    private void editScenes(boolean secondary) {
+        String[] styles = AppPreferences.OVERLAY_STYLES;
+        String[] labels = new String[styles.length];
+        java.util.Map<String, ?> stored = AppPreferences.get(this).getAll();
+        String prefix = SceneRules.key(secondary, "");
+        for (int i = 0; i < styles.length; i++) {
+            int count = 0;
+            for (java.util.Map.Entry<String, ?> entry : stored.entrySet()) {
+                if (entry.getKey().startsWith(prefix) && styles[i].equals(entry.getValue())) count++;
+            }
+            labels[i] = DisplaySettingsActivity.styleName(styles[i]) + (count > 0 ? " · " + count + " 个应用" : "");
+        }
+        new MaterialAlertDialogBuilder(this).setTitle("选择前台应用要使用的样式")
+                .setItems(labels, (dialog, which) -> editSceneApps(secondary, styles[which]))
+                .setNeutralButton("使用情况访问", (dialog, which) -> openUsageAccessSettings())
+                .setNegativeButton("关闭", null).show();
+    }
+
+    private void editSceneApps(boolean secondary, String style) {
+        String prefix = SceneRules.key(secondary, "");
+        Set<String> assigned = new LinkedHashSet<>();
+        for (java.util.Map.Entry<String, ?> item : AppPreferences.get(this).getAll().entrySet()) {
+            if (item.getKey().startsWith(prefix) && style.equals(item.getValue())) {
+                assigned.add(item.getKey().substring(prefix.length()));
+            }
+        }
+        UPDATE_EXECUTOR.execute(() -> {
+            List<InstalledAppListCache.AppChoice> apps;
+            try {
+                apps = InstalledAppListCache.load(this, assigned);
+            } catch (RuntimeException error) {
+                handler.post(() -> SafeToast.show(this, "无法读取应用列表", Toast.LENGTH_SHORT));
+                return;
+            }
+            handler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                Set<String> selected = new LinkedHashSet<>(assigned);
+                AppChoiceListAdapter adapter = new AppChoiceListAdapter(this, apps, selected);
+                ListView list = new ListView(this);
+                list.setAdapter(adapter);
+                LinearLayout content = new LinearLayout(this);
+                content.setOrientation(LinearLayout.VERTICAL);
+                content.addView(text("可多选。勾选会替换该应用原来的样式，取消勾选恢复默认。隐藏规则优先。需开启使用情况访问。",
+                        13, 0xFFD8E1EE, false));
+                content.addView(appSearchField(adapter));
+                content.addView(list, new LinearLayout.LayoutParams(-1, dp(280)));
+                new MaterialAlertDialogBuilder(this).setTitle(DisplaySettingsActivity.styleName(style))
+                        .setView(content).setNegativeButton("取消", null).setPositiveButton("保存", (d, w) -> {
+                            android.content.SharedPreferences.Editor editor = AppPreferences.get(this).edit();
+                            for (String app : assigned) editor.remove(prefix + app);
+                            for (String app : selected) editor.putString(prefix + app, style);
+                            editor.apply();
+                            AppPreferences.changed(this);
+                        }).show();
+            });
+        });
+    }
+
     private void showForegroundThemeRule() {
         UPDATE_EXECUTOR.execute(() -> {
             List<InstalledAppListCache.AppChoice> apps;
@@ -2580,6 +2508,7 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
         host.addView(row);
         if (entry.enabled) {
             int slot = DisplaySlotRegistry.slotFor(index);
+            addStyleSelector(host, DisplaySlotRegistry.slotLabel(this, slot) + "样式", slot);
             MaterialButton params = button("调整“" + DisplaySlotRegistry.slotLabel(this, slot)
                     + "”的样式与位置", false);
             params.setOnClickListener(v -> openSlotSettings(slot));
@@ -2788,6 +2717,25 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
                 AppPreferences.showNextButton(this));
     }
 
+    private TextView solarStatus;
+
+    private void refreshSolarStatus() {
+        if (solarStatus == null) return;
+        boolean enabled = AppPreferences.get(this).getBoolean(ThemeEnvironment.SOLAR, false);
+        solarStatus.setVisibility(enabled ? View.VISIBLE : View.GONE);
+        if (!enabled) return;
+        String status;
+        if (!"auto".equals(AppPreferences.themeMode(this))) {
+            status = "切到「跟随系统」后日出日落规则才会生效";
+        } else if (ThemeEnvironment.solarMode(this, android.os.SystemClock.elapsedRealtime()).isEmpty()) {
+            status = "暂无有效位置，使用固定时段 " + DayNightSchedule.format(AppPreferences.themeScheduleStartMinute(this))
+                    + " – " + DayNightSchedule.format(AppPreferences.themeScheduleEndMinute(this));
+        } else {
+            status = "已取得位置，可按当地日出日落切换";
+        }
+        if (!status.contentEquals(solarStatus.getText())) solarStatus.setText(status);
+    }
+
     private void addThemeSelector(LinearLayout parent) {
         TextView label = sectionLabel("悬浮歌词深浅色环境");
         label.setPadding(0, dp(16), 0, dp(4));
@@ -2833,9 +2781,14 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
             if (checked && Build.VERSION.SDK_INT >= 23 && !ThemeEnvironment.hasLocationAccess(this)) {
                 requestPermissions(new String[]{Manifest.permission.ACCESS_COARSE_LOCATION}, 2423);
             }
+            LyricsCompanionApp.applyMaterialTheme(AppPreferences.resolvedThemeMode(this));
+            refreshSolarStatus();
             AppPreferences.changed(this);
         });
         parent.addView(solar);
+        solarStatus = text("", 13, 0xFFB1C8DA, false);
+        parent.addView(solarStatus);
+        refreshSolarStatus();
         parent.addView(text("仅读取系统最近 24 小时的位置，不主动启动 GPS、不保存或上传坐标。"
                 + "没有位置时可先打开地图定位。以下应用规则优先于日出日落和固定时段。", 12, 0xFF74869D, false));
         MaterialButton themeApp = button("设置前台应用昼夜规则", false);
@@ -2846,8 +2799,8 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
         // 「跟随系统」即由系统的深浅色决定。
         MaterialSwitch schedule = toggle("按时间段自动切换深浅色",
                 "按下面时段用夜晚配色，其余时间用白天配色");
-        View startGroup = addThemeScheduleHour(parent, "深色开始（整点）", true);
-        View endGroup = addThemeScheduleHour(parent, "深色结束（整点）", false);
+        View startGroup = addThemeScheduleTime(parent, "深色开始", true);
+        View endGroup = addThemeScheduleTime(parent, "深色结束", false);
         View[] scheduleRows = { startGroup, endGroup };
         solar.setTag(scheduleRows);
         schedule.setChecked(AppPreferences.themeScheduleEnabled(this));
@@ -2866,43 +2819,26 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
         }
     }
 
-    /**
-     * 时间段配色的起止整点下拉（issue #34）；跨零点（如 19 → 7）按深色时段处理。
-     *
-     * @return the group holding the label and the spinner, so the switch above can hide it
-     */
-    private View addThemeScheduleHour(LinearLayout parent, String title, boolean start) {
+    private View addThemeScheduleTime(LinearLayout parent, String title, boolean start) {
         LinearLayout group = new LinearLayout(this);
         group.setOrientation(LinearLayout.VERTICAL);
-        TextView label = text(title, 13, 0xFF93A4B9, true);
-        label.setPadding(0, dp(8), 0, 0);
-        group.addView(label);
-        Spinner spinner = new Spinner(this, Spinner.MODE_DIALOG);
-        String[] hours = new String[24];
-        for (int hour = 0; hour < 24; hour++) {
-            hours[hour] = String.format(java.util.Locale.ROOT, "%02d:00", hour);
-        }
-        spinner.setPopupBackgroundDrawable(solid(0xFF132238, 14));
-        spinner.setAdapter(new ThemedSpinnerAdapter<>(this, hours));
-        int selected = (start ? AppPreferences.themeScheduleStartMinute(this)
-                : AppPreferences.themeScheduleEndMinute(this)) / 60;
-        spinner.setSelection(Math.max(0, Math.min(23, selected)), false);
-        spinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(android.widget.AdapterView<?> parentView,
-                                                  View view, int position, long id) {
-                int minute = position * 60;
-                int stored = start ? AppPreferences.themeScheduleStartMinute(MainActivity.this)
-                        : AppPreferences.themeScheduleEndMinute(MainActivity.this);
-                if (stored == minute) return;
-                if (start) AppPreferences.setThemeScheduleStartMinute(MainActivity.this, minute);
-                else AppPreferences.setThemeScheduleEndMinute(MainActivity.this, minute);
-                LyricsCompanionApp.applyMaterialTheme(
-                        AppPreferences.resolvedThemeMode(MainActivity.this));
-                AppPreferences.changed(MainActivity.this);
-            }
-            @Override public void onNothingSelected(android.widget.AdapterView<?> parentView) { }
+        int initial = start ? AppPreferences.themeScheduleStartMinute(this)
+                : AppPreferences.themeScheduleEndMinute(this);
+        MaterialButton pick = button(title + "   " + DayNightSchedule.format(initial), false);
+        pick.setOnClickListener(v -> {
+            int current = start ? AppPreferences.themeScheduleStartMinute(this)
+                    : AppPreferences.themeScheduleEndMinute(this);
+            new android.app.TimePickerDialog(this, (view, hour, minute) -> {
+                int selected = hour * 60 + minute;
+                if (start) AppPreferences.setThemeScheduleStartMinute(this, selected);
+                else AppPreferences.setThemeScheduleEndMinute(this, selected);
+                pick.setText(title + "   " + DayNightSchedule.format(selected));
+                refreshSolarStatus();
+                LyricsCompanionApp.applyMaterialTheme(AppPreferences.resolvedThemeMode(this));
+                AppPreferences.changed(this);
+            }, current / 60, current % 60, true).show();
         });
-        group.addView(spinner, new LinearLayout.LayoutParams(-1, dp(48)));
+        group.addView(pick, new LinearLayout.LayoutParams(-1, -2));
         if (!start) {
             TextView note = text("深色开始与结束相同表示不启用该时段（始终白天）。", 12,
                     0xFF74869D, false);
@@ -2944,25 +2880,6 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
                 0xFF74869D, false);
         note.setPadding(0, dp(3), 0, dp(2));
         parent.addView(note);
-    }
-
-    private void addDisplaySettingsLaunchers(LinearLayout parent) {
-        TextView label = sectionLabel("显示参数");
-        label.setPadding(0, dp(18), 0, dp(4));
-        parent.addView(label);
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        MaterialButton main = button("主屏显示参数", true);
-        main.setOnClickListener(v -> startActivity(new Intent(this, DisplaySettingsActivity.class)
-                .putExtra(DisplaySettingsActivity.EXTRA_SECONDARY, false)));
-        row.addView(main, weightedButton());
-        MaterialButton secondary = button("副屏显示参数", false);
-        secondary.setOnClickListener(v -> startActivity(new Intent(this, DisplaySettingsActivity.class)
-                .putExtra(DisplaySettingsActivity.EXTRA_SECONDARY, true)));
-        LinearLayout.LayoutParams secondaryParams = weightedButton();
-        secondaryParams.leftMargin = dp(10);
-        row.addView(secondary, secondaryParams);
-        parent.addView(row);
     }
 
     private void addPlaybackControlToggle(LinearLayout parent, String title, String key,
@@ -3455,7 +3372,8 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
                         .setNegativeButton("取消", null)
                         .setPositiveButton("移除", (confirm, action) -> {
                             AppPreferences.removeLocalLyricDirectory(this, roots.get(which));
-                            if (Build.VERSION.SDK_INT >= 21) {
+                            if (Build.VERSION.SDK_INT >= 21 && !roots.get(which).equals(
+                                    AppPreferences.get(this).getString(LocalPhotos.TREE, ""))) {
                                 try {
                                     getContentResolver().releasePersistableUriPermission(
                                             Uri.parse(roots.get(which)), Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -3676,6 +3594,8 @@ public final class MainActivity extends AppCompatActivity implements OnboardingT
     }
 
     private void resetSettingsToDefaults() {
+        LocalPhotos.selectTree(this, "");
+        OverlayStartupReceiver.cancel();
         for (String treeUri : AppPreferences.localLyricDirectoryUris(this)) {
             if (Build.VERSION.SDK_INT < 21) break;
             try {

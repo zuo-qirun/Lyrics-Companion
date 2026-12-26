@@ -29,6 +29,8 @@ import com.google.android.material.shape.MaterialShapeDrawable;
 public final class DisplaySettingsActivity extends AppCompatActivity implements DisplaySlotHost {
     static final String EXTRA_SECONDARY = "secondary";
     /** SAF picker for the hand-picked artist portrait; any value works. */
+    private static final int REQUEST_BACKGROUND = 0x51A2;
+    private static final int REQUEST_GALLERY = 0x51A3;
     private static final int REQUEST_USER_PORTRAIT = 0x51A1;
 
     private boolean secondary;
@@ -73,6 +75,14 @@ public final class DisplaySettingsActivity extends AppCompatActivity implements 
 
         String selectedStyle = AppPreferences.overlayStyle(this, secondary);
         boolean foliaStyle = FoliaModeCatalog.isStyle(selectedStyle);
+        if ("default".equals(selectedStyle) || "pure".equals(selectedStyle)) {
+            addToggle(panel, "显示歌手名", "show_artist", AppPreferences.displayBoolean(this, secondary, "show_artist", false));
+        }
+        if ("amll".equals(selectedStyle)) {
+            addToggle(motion, "相邻行淡化", "amll_fade", AppPreferences.displayBoolean(this, secondary, "amll_fade", true));
+            addToggle(motion, "相邻行模糊", "amll_blur", AppPreferences.displayBoolean(this, secondary, "amll_blur", true));
+            addToggle(motion, "边缘渐隐", "amll_edge", AppPreferences.displayBoolean(this, secondary, "amll_edge", true));
+        }
         boolean originalFolia = FoliaModeCatalog.isOriginalStyle(selectedStyle);
         if (foliaStyle) addHelp(motion, text("Folia 使用效果自带的辉光与动画，不应用通用歌词特效。"
                 + "低配车机模式会关闭辉光和模糊；需要发光时可关闭低配模式并选择带辉光的 Folia 效果。", 12, 0xFF8392A8, false));
@@ -110,20 +120,28 @@ public final class DisplaySettingsActivity extends AppCompatActivity implements 
         for (int memory = 1; memory <= 2; memory++) {
             final int target = memory;
             MaterialButton savePosition = new MaterialButton(this);
-            savePosition.setText("保存当前位置到记忆 " + memory);
+            savePosition.setText("保存位置、宽度和字号到记忆 " + memory);
             savePosition.setOnClickListener(v -> {
                 Point size = targetScreenSizeDp();
-                int x = secondary ? Math.max(0, dp(size.x - AppPreferences.panelWidthDp(this, true)) / 2) : dp(18);
-                int y = secondary ? Math.round(dp(size.y) * .10f) : dp(100);
-                AppPreferences.savePositionMemory(this, secondary, target, x, y);
+                Display screen = targetDisplay();
+                float density = (screen == null ? this : createDisplayContext(screen))
+                        .getResources().getDisplayMetrics().density;
+                int x = secondary ? Math.max(0, Math.round((size.x - AppPreferences.panelWidthDp(this, true))
+                        * density / 2)) : dp(18);
+                int y = secondary ? Math.round(size.y * density * .10f) : dp(100);
+                AppPreferences.savePositionMemory(this, secondary, target, x, y, size.x >= size.y);
                 SafeToast.show(this, "已保存记忆 " + target, Toast.LENGTH_SHORT);
             });
             position.addView(savePosition, new LinearLayout.LayoutParams(-1, -2));
             MaterialButton recallPosition = new MaterialButton(this);
             recallPosition.setText("切换到记忆 " + memory);
-            recallPosition.setOnClickListener(v -> SafeToast.show(this,
-                    AppPreferences.restorePositionMemory(this, secondary, target)
-                            ? "已切换到记忆 " + target : "此记忆尚未保存，请先摆好位置并保存", Toast.LENGTH_SHORT));
+            recallPosition.setOnClickListener(v -> {
+                Point size = targetScreenSizeDp();
+                boolean restored = AppPreferences.restorePositionMemory(this, secondary, target, size.x >= size.y, size.x);
+                SafeToast.show(this, restored ? "已切换到记忆 " + target
+                        : "此记忆尚未保存，请先摆好位置并保存", Toast.LENGTH_SHORT);
+                if (restored) recreate();
+            });
             position.addView(recallPosition, new LinearLayout.LayoutParams(-1, -2));
         }
         addSeek(common, "字号", AppPreferences.KEY_TEXT_SCALE, 75, 220,
@@ -266,13 +284,15 @@ public final class DisplaySettingsActivity extends AppCompatActivity implements 
         }
         if (foliaStyle) addToggle(panel, "显示进度条", AppPreferences.KEY_SHOW_PROGRESS,
                 AppPreferences.showProgress(this, secondary));
-        MaterialSwitch lockToggle = addToggle(position, "锁定位置并穿透（保留播放控制按键）",
-                AppPreferences.KEY_OVERLAY_POSITION_LOCKED,
-                AppPreferences.overlayPositionLocked(this, secondary), null);
-        addHelp(position, text("锁定后点击穿透到下层应用，仅播放按键可点；点 × 两次解除。"
-                + "与「锁定并触摸穿透」二选一；Android 12 起穿透会让歌词略暗。",
+        boolean extra = displaySlot >= DisplaySlotRegistry.FIRST_EXTRA_SLOT;
+        addChoice(position, "位置锁定与触摸穿透", AppPreferences.KEY_OVERLAY_POSITION_LOCKED,
+                extra ? new String[]{"自由拖动", "只锁位置，保留点击"}
+                        : new String[]{"自由拖动", "只锁位置，保留点击", "穿透，保留播放按键", "完全穿透"},
+                extra ? new String[]{"free", "fixed"} : new String[]{"free", "fixed", "controls", "through"},
+                extra && AppPreferences.dragLocked(this, true) ? "fixed" : AppPreferences.interaction(this, secondary),
+                mode -> AppPreferences.setInteraction(this, secondary, mode));
+        if (!extra) addHelp(position, text("穿透时点两次右上角 × 即可解锁。Android 12 起穿透会让歌词略暗。",
                 12, 0xFF8392A8, false));
-        addTouchThroughToggle(position, lockToggle);
         if (!foliaStyle) {
             if (SettingsCatalog.unsupportedReason(AppPreferences.KEY_STYLE_LYRIC_LINES, selectedStyle).isEmpty()) {
                 addSeek(panel, "歌词显示行数", AppPreferences.KEY_STYLE_LYRIC_LINES, 1, 7,
@@ -347,6 +367,11 @@ public final class DisplaySettingsActivity extends AppCompatActivity implements 
         }
         // 「正在匹配歌词」的呈现方式（issue #45）。
         final View[][] matchingDependents = new View[1][];
+        addLabelEditor(motion, "等待播放", "label_waiting", "等待播放");
+        addLabelEditor(motion, "匹配中", "label_matching", "正在匹配歌词…");
+        addLabelEditor(motion, "未找到歌词", "label_missing", "暂无匹配歌词");
+        addToggle(motion, "未找到歌词时隐藏占位文字", AppPreferences.KEY_HIDE_NO_LYRIC_PLACEHOLDER,
+                AppPreferences.hideNoLyricPlaceholder(this, secondary));
         MaterialSwitch matching = addToggle(motion, "匹配歌词时显示动画",
                 AppPreferences.KEY_MATCHING_ANIMATION,
                 AppPreferences.matchingAnimation(this, secondary),
@@ -466,14 +491,14 @@ public final class DisplaySettingsActivity extends AppCompatActivity implements 
                     value -> AppPreferences.putDisplayInt(this, secondary,
                             AppPreferences.KEY_PLAYBACK_CONTROL_Y, value));
             addChoice(controls, "全屏右上角关闭按钮", AppPreferences.KEY_FULLSCREEN_CLOSE_MODE,
-                    new String[]{"自动弱化", "始终显示", "隐藏"},
-                    new String[]{"fade", "always", "hidden"},
+                    new String[]{"自动弱化", "始终显示"},
+                    new String[]{"fade", "always"},
                     AppPreferences.fullscreenCloseMode(this),
                     value -> AppPreferences.get(this).edit()
                             .putString(AppPreferences.KEY_FULLSCREEN_CLOSE_MODE, value).apply());
             addChoice(controls, "锁定 / 穿透时右上角解锁叉", AppPreferences.KEY_OVERLAY_CLOSE_MODE,
-                    new String[]{"弱化显示", "始终显示", "隐藏", "自动弱化（2 秒）", "自动隐藏（2 秒）"},
-                    new String[]{"fade", "always", "hidden", "auto_fade", "auto_hide"},
+                    new String[]{"弱化显示", "始终显示", "自动弱化（2 秒）"},
+                    new String[]{"fade", "always", "auto_fade"},
                     AppPreferences.overlayCloseMode(this),
                     value -> AppPreferences.get(this).edit()
                             .putString(AppPreferences.KEY_OVERLAY_CLOSE_MODE, value).apply());
@@ -639,12 +664,24 @@ public final class DisplaySettingsActivity extends AppCompatActivity implements 
         addCard(cache, SettingsCatalog.Category.MAINTENANCE);
 
         LinearLayout artwork = card("🎨 背景与封面");
-        if (!"pure".equals(selectedStyle)) {
+        if (!"island".equals(selectedStyle) && !foliaStyle) {
+            photoActions(artwork, false);
+            addChoice(artwork, "图片背景裁切", "local_photo_fit",
+                    new String[]{"铺满裁切", "完整图片"}, new String[]{"fill", "contain"},
+                    AppPreferences.displayString(this, secondary, "local_photo_fit", "fill"),
+                    v -> AppPreferences.putDisplayString(this, secondary, "local_photo_fit", v));
+            addToggle(artwork, "使用当前封面或写真铺满背景", "photo_backdrop",
+                    AppPreferences.displayBoolean(this, secondary, "photo_backdrop", false));
+            addHelp(artwork, text("本屏静态背景优先。可调整背景亮度与柔化，柔化设为 0 可看清原图。灵动岛和 Folia 沿用专属背景。",
+                    12, 0xFFD7E1EE, false));
+        }
+        {
             addChoice(artwork, "封面来源", ArtistPortraitRepository.SOURCE,
                     new String[]{"播放器专辑封面（默认）", "歌手写真，取不到回落专辑封面"},
                     new String[]{"album", "portrait"},
                     AppPreferences.displayString(this, secondary, ArtistPortraitRepository.SOURCE, "album"),
                     value -> AppPreferences.putDisplayString(this, secondary, ArtistPortraitRepository.SOURCE, value));
+            if (android.os.Build.VERSION.SDK_INT >= 21) photoActions(artwork, true);
             addSeek(artwork, "写真轮播间隔", ArtistPortraitRepository.INTERVAL, 5, 60,
                     AppPreferences.displayInt(this, secondary, ArtistPortraitRepository.INTERVAL, 10), " 秒",
                     value -> AppPreferences.putDisplayInt(this, secondary, ArtistPortraitRepository.INTERVAL, value));
@@ -669,8 +706,8 @@ public final class DisplaySettingsActivity extends AppCompatActivity implements 
                     new LinearLayout.LayoutParams(-1, dp(48));
             uploadPortraitParams.topMargin = dp(8);
             artwork.addView(uploadPortrait, uploadPortraitParams);
-            addHelp(artwork, text("上传的图片按歌手名匹配（大小写、首尾空格不影响），只在本机使用，两个屏幕共用；"
-                    + "同一歌手再次上传会替换旧图，未上传时继续用上面的 Wikimedia 图库。", 12, 0xFF8392A8, false));
+            addHelp(artwork, text("上传的图片按歌手名匹配（大小写、首尾空格不影响），仅在本机使用，所有屏幕共用；"
+                    + "同一歌手再次上传会替换旧图，未上传时优先使用本地写真目录。", 12, 0xFF8392A8, false));
             if (!playingArtist.isEmpty() && UserPortraitStore.has(this, playingArtist)) {
                 MaterialButton clearPortrait = new MaterialButton(this);
                 clearPortrait.setText("清除上传的写真");
@@ -707,6 +744,10 @@ public final class DisplaySettingsActivity extends AppCompatActivity implements 
         }
         boolean island = "island".equals(AppPreferences.overlayStyle(this, secondary));
         // issue #197：封面开关做成所有面板样式共用的一套，按屏存一份；灵动岛几何不同，单独一个。
+        if ("compact".equals(selectedStyle) || "refined".equals(selectedStyle) || "amll".equals(selectedStyle)) {
+            addToggle(artwork, "显示歌名与歌手", AppPreferences.KEY_SHOW_METADATA,
+                    AppPreferences.showMetadata(this, secondary));
+        }
         if (!island) {
             addToggle(artwork, "显示封面（所有面板样式）", AppPreferences.KEY_SHOW_COVER,
                     AppPreferences.showCover(this, secondary));
@@ -895,6 +936,49 @@ public final class DisplaySettingsActivity extends AppCompatActivity implements 
         startActivity(intent);
     }
 
+    private void photoActions(LinearLayout parent, boolean gallery) {
+        String title = gallery ? "本地写真目录（所有屏幕）" : "本屏静态背景图片";
+        String key = gallery ? LocalPhotos.TREE : LocalPhotos.BACKGROUND;
+        boolean configured = gallery ? !AppPreferences.get(this).getString(key, "").isEmpty()
+                : !AppPreferences.displayString(this, secondary, key, "").isEmpty();
+        LinearLayout row = navigation.row(parent, key, title);
+        MaterialButton choose = new MaterialButton(this);
+        choose.setText((configured ? "更换" : "选择") + title);
+        choose.setOnClickListener(v -> {
+            Intent intent;
+            if (gallery) {
+                if (android.os.Build.VERSION.SDK_INT < 21) return;
+                intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            } else {
+                intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            }
+            if (!gallery) intent.addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            try {
+                startActivityForResult(intent, gallery ? REQUEST_GALLERY : REQUEST_BACKGROUND);
+            } catch (RuntimeException missing) {
+                SafeToast.show(this, "系统没有可用的文件选择器", Toast.LENGTH_LONG);
+            }
+        });
+        row.addView(choose, new LinearLayout.LayoutParams(-1, -2));
+        if (gallery) row.addView(text("将「歌手名-01.jpg」「歌手名-02.png」放在目录第一层。优先使用手动上传的单张写真，其次本地目录，最后在线图库。每位最多 32 张，单张不超过 8 MiB。",
+                12, 0xFFD7E1EE, false));
+        if (!configured) return;
+        MaterialButton clear = new MaterialButton(this);
+        clear.setText(gallery ? "停用本地写真目录" : "移除本屏静态背景");
+        clear.setOnClickListener(v -> {
+            if (gallery) {
+                LocalPhotos.selectTree(this, "");
+            } else {
+                AppPreferences.putDisplayString(this, secondary, key, "");
+                LocalPhotos.background(this, displaySlot).delete();
+            }
+            changed();
+            recreate();
+        });
+        row.addView(clear, new LinearLayout.LayoutParams(-1, -2));
+    }
+
     /**
      * Opens the system picker for a hand-picked portrait of whatever artist is playing right now.
      *
@@ -927,6 +1011,34 @@ public final class DisplaySettingsActivity extends AppCompatActivity implements 
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode == RESULT_OK && data != null && data.getData() != null
+                && (requestCode == REQUEST_GALLERY || requestCode == REQUEST_BACKGROUND)) {
+            android.net.Uri picked = data.getData();
+            if (!"content".equals(picked.getScheme())) return;
+            if (requestCode == REQUEST_GALLERY && android.os.Build.VERSION.SDK_INT >= 21) {
+                try {
+                    getContentResolver().takePersistableUriPermission(picked, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    LocalPhotos.selectTree(this, picked.toString());
+                    changed();
+                    recreate();
+                } catch (RuntimeException error) {
+                    SafeToast.show(this, "无法保留目录访问权限，请选择其他目录", Toast.LENGTH_LONG);
+                }
+            } else if (requestCode == REQUEST_BACKGROUND) {
+                LocalPhotos.IO.execute(() -> {
+                    boolean ok = LocalPhotos.saveBackground(this, displaySlot, picked);
+                    if (ok) AppPreferences.putDisplayString(this, secondary, LocalPhotos.BACKGROUND,
+                            displaySlot + ":" + System.currentTimeMillis());
+                    runOnUiThread(() -> {
+                        if (ok) AppPreferences.changed(this);
+                        if (isFinishing() || isDestroyed()) return;
+                        if (ok) recreate();
+                        else SafeToast.show(this, "请选用 8 MiB 以内的图片", Toast.LENGTH_LONG);
+                    });
+                });
+            }
+            return;
+        }
         if (requestCode != REQUEST_USER_PORTRAIT || resultCode != RESULT_OK || data == null
                 || data.getData() == null || portraitArtist.isEmpty()) return;
         final android.net.Uri source = data.getData();
@@ -952,7 +1064,7 @@ public final class DisplaySettingsActivity extends AppCompatActivity implements 
     private void confirmClearPortrait(String artist) {
         new MaterialAlertDialogBuilder(this)
                 .setTitle("清除上传的写真？")
-                .setMessage("清除后会回退到 Wikimedia 公共图库的写真。")
+                .setMessage("清除后优先使用本地写真目录，找不到时再查询 Wikimedia 公共图库。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("清除", (dialog, which) -> {
                     UserPortraitStore.clear(this, artist);
@@ -970,41 +1082,6 @@ public final class DisplaySettingsActivity extends AppCompatActivity implements 
     @Override protected void onPause() {
         LyricsDisplayService.setSettingsVisible(this, false);
         super.onPause();
-    }
-
-    private void addTouchThroughToggle(LinearLayout parent, MaterialSwitch lockToggle) {
-        String key = secondary ? AppPreferences.KEY_SECONDARY_OVERLAY_TOUCH_THROUGH
-                : AppPreferences.KEY_MAIN_OVERLAY_TOUCH_THROUGH;
-        parent = navigation.row(parent, key, "锁定并触摸穿透");
-        MaterialSwitch toggle = new MaterialSwitch(this);
-        toggle.setText("锁定并触摸穿透");
-        toggle.setTextColor(0xFFF1F5FA);
-        toggle.setTextSize(14f);
-        toggle.setGravity(Gravity.CENTER_VERTICAL);
-        toggle.setPadding(0, dp(8), 0, dp(8));
-        toggle.setChecked(AppPreferences.overlayTouchThrough(this, secondary));
-        toggle.setOnCheckedChangeListener((button, checked) -> {
-            AppPreferences.putOverlayTouchThrough(this, secondary, checked);
-            if (checked) {
-                // This mode replaces the position lock rather than stacking on it, which is what
-                // the service does from the overlay's own menu. Leaving the lock on would keep the
-                // overlay locked after touch-through is switched off again, so the switch above
-                // would read "off" while the window stayed frozen (issue #36).
-                AppPreferences.putDisplayBoolean(this, secondary,
-                        AppPreferences.KEY_OVERLAY_POSITION_LOCKED, false);
-                if (lockToggle != null && lockToggle.isChecked()) lockToggle.setChecked(false);
-            }
-            // The service installs the safety unlock handle when it restores this overlay.
-            // Leaving the settings page is enough; no hidden long-press gesture is required.
-            changed();
-        });
-        parent.addView(toggle);
-        TextView note = text("穿透期间歌词拖不动，也无法点击其他区域；与上面的「锁定位置并穿透」二选一。"
-                + "Android 12 起穿透会让歌词略暗。", 12,
-                0xFF8392A8, false);
-        note.setPadding(0, 0, 0, dp(4));
-        parent.addView(note);
-        navigation.scopeNote(parent, key);
     }
 
     /** 当前这一屏正在编辑的样式，中文名用于标题与按钮（issue #39）。 */
@@ -1196,6 +1273,30 @@ public final class DisplaySettingsActivity extends AppCompatActivity implements 
         parent.addView(seek, new LinearLayout.LayoutParams(-1, dp(48)));
         navigation.scopeNote(parent, key);
         return new View[] { row, seek };
+    }
+
+    private void addLabelEditor(LinearLayout parent, String state, String key, String fallback) {
+        String title = state + "占位文字";
+        LinearLayout row = navigation.row(parent, key, title);
+        MaterialButton edit = new MaterialButton(this);
+        edit.setText(title);
+        edit.setOnClickListener(v -> {
+            android.widget.EditText input = new android.widget.EditText(this);
+            input.setSingleLine(true);
+            input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(40)});
+            input.setText(AppPreferences.displayString(this, secondary, key, fallback));
+            new androidx.appcompat.app.AlertDialog.Builder(this).setTitle(title)
+                    .setMessage("留空可隐藏，最多 40 字。开启留白时优先留白。").setView(input)
+                    .setPositiveButton("保存", (dialog, which) -> {
+                        AppPreferences.putDisplayString(this, secondary, key, input.getText().toString().trim());
+                        changed();
+                    }).setNeutralButton("恢复默认", (dialog, which) -> {
+                        AppPreferences.putDisplayString(this, secondary, key, fallback);
+                        changed();
+                    }).setNegativeButton("取消", null).show();
+        });
+        row.addView(edit, new LinearLayout.LayoutParams(-1, -2));
+        navigation.scopeNote(row, key);
     }
 
     private void addToggle(LinearLayout parent, String title, String key, boolean initial) {

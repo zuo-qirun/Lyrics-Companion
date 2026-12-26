@@ -65,6 +65,7 @@ final class FoliaOriginalCanvasRenderer {
     /** Temporary instrumentation for tracking down native heap growth during playback. */
     static boolean debugMemory;
     private long probeFrames, probeBg, probeMode, probeSub;
+    String placeholder = "";
     private List<LrcTimeline.Line> sourceLines = Collections.emptyList();
     private String track = "";
     private String mode = "claddagh";
@@ -344,8 +345,7 @@ final class FoliaOriginalCanvasRenderer {
                 backgroundPrimary, backgroundAccent, backgroundMuted, backgroundOpacity);
         long probeAfterBackground = debugMemory ? Debug.getNativeHeapAllocatedSize() : 0L;
         if (sourceLines.isEmpty()) {
-            label(canvas, snapshot.lyrics.lyric.isEmpty() ? snapshot.active ? "正在匹配歌词" : "等待播放"
-                    : snapshot.lyrics.lyric, width / 2, height / 2,
+            if (!placeholder.isEmpty()) label(canvas, placeholder, width / 2, height / 2,
                     Math.min(40 * fontScale, width / 12), primary, Paint.Align.CENTER);
         } else if ("claddagh".equals(mode)) {
             ring(canvas);

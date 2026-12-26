@@ -39,6 +39,7 @@ final class FoliaCanvasRenderer {
     };
     private FoliaArticleLayout.Block[] articleBlocks;
     private float articleWidth, articleHeight;
+    String placeholder = "";
     private List<LrcTimeline.Line> sourceLines = Collections.emptyList();
     private String track = "";
     private String mode = "claddagh";
@@ -186,8 +187,7 @@ final class FoliaCanvasRenderer {
         }
         if (snapshot.playing && animate) bass += (targetBass - bass) * 0.18f;
         if (sourceLines.isEmpty()) {
-            label(canvas, snapshot.lyrics.lyric.isEmpty() ? snapshot.active ? "正在匹配歌词" : "等待播放"
-                    : snapshot.lyrics.lyric, width / 2, height / 2,
+            if (!placeholder.isEmpty()) label(canvas, placeholder, width / 2, height / 2,
                     Math.min(40 * fontScale, width / 12), primary, Paint.Align.CENTER);
         } else if ("claddagh".equals(mode)) {
             ring(canvas);

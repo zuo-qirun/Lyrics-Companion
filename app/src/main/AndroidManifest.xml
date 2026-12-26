@@ -123,6 +123,11 @@
             android:name=".MatchDiagnosticsActivity"
             android:exported="false" />
         <activity
+            android:name=".QuickOverlayActivity"
+            android:theme="@android:style/Theme.NoDisplay"
+            android:excludeFromRecents="true"
+            android:exported="false" />
+        <activity
             android:name=".MainActivity"
             android:exported="true">
             <intent-filter>

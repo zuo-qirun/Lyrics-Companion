@@ -80,6 +80,9 @@ final class ConfigurationCodec {
     static boolean shareableKey(String key) {
         if (key == null || key.isEmpty()) return false;
         return !key.startsWith("community_")
+                && !key.startsWith(SceneRules.PREFIX)
+                && !key.startsWith("local_photo_")
+                && !key.startsWith("label_")
                 && !key.startsWith("onboarding_")
                 && !key.equals(ThemeEnvironment.PACKAGE)
                 && !key.startsWith("feedback_")

@@ -18,6 +18,11 @@ final class DayNightSchedule {
     private DayNightSchedule() {}
 
     /** Minutes since midnight of {@code epochMillis}, in the device's own time zone. */
+    static String format(int minute) {
+        int time = wrap(minute);
+        return String.format(java.util.Locale.ROOT, "%02d:%02d", time / 60, time % 60);
+    }
+
     static int minuteOfDay(long epochMillis) {
         Calendar calendar = Calendar.getInstance();
         calendar.setTimeInMillis(epochMillis);

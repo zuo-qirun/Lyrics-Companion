@@ -152,6 +152,8 @@ final class LyricsPanelView extends View {
     /** 「正在匹配歌词」动画 (#45): whether it runs, and how long a match may take first. */
     private boolean matchingAnimationEnabled = true;
     private boolean hideMatchingPlaceholder;
+    private boolean showArtist, showSongMetadata, amllFade, amllBlur, amllEdge;
+    private String waitingLabel, matchingLabel, missingLabel;
     private boolean lowResourceMode;
     private boolean currentLyricRandom, inactiveLyricRandom;
     private int randomLyricBase, randomLyricBackground, randomLyricCurrent, randomLyricInactive;
@@ -366,7 +368,59 @@ final class LyricsPanelView extends View {
         invalidate();
     }
 
+    private Bitmap staticBackground;
+    private String backgroundToken = "";
+    private boolean coverBackdrop;
+    private boolean containBackdrop;
+    private final RectF photoRect = new RectF();
+
+    private void loadBackground() {
+        coverBackdrop = AppPreferences.displayBoolean(getContext(), secondary, "photo_backdrop", false);
+        containBackdrop = "contain".equals(AppPreferences.displayString(getContext(), secondary, "local_photo_fit", "fill"));
+        String token = compactTextOnly ? ""
+                : AppPreferences.displayString(getContext(), secondary, LocalPhotos.BACKGROUND, "");
+        if (backgroundToken.equals(token)) return;
+        backgroundToken = token;
+        staticBackground = null;
+        if (!token.matches("[0-9]{1,4}:[0-9]+")) return;
+        int slot = Integer.parseInt(token.substring(0, token.indexOf(':')));
+        android.content.Context app = getContext().getApplicationContext();
+        LocalPhotos.IO.execute(() -> {
+            Bitmap picture = AlbumArtLoader.load(app, android.net.Uri.fromFile(LocalPhotos.background(app, slot))
+                    + "?v=" + token);
+            post(() -> {
+                if (token.equals(backgroundToken)) {
+                    staticBackground = picture;
+                    invalidate();
+                }
+            });
+        });
+    }
+
+    private boolean drawPhoto(Canvas canvas, Bitmap art) {
+        if (compactTextOnly || FoliaModeCatalog.isStyle(overlayStyle)) return false;
+        Bitmap image = staticBackground != null ? staticBackground : coverBackdrop ? art : null;
+        if (image == null || image.isRecycled()) return false;
+        if (opacity == 0) return true;
+        int save = canvas.save();
+        float radius = fullscreen ? 0 : Math.min(getWidth(), getHeight()) * panelCornerRadiusRatio(.075f);
+        clipPath.reset();
+        clipPath.addRoundRect(panelRect, radius, radius, Path.Direction.CW);
+        canvas.clipPath(clipPath);
+        Bitmap picture = backgroundBlur > 0 && !lowResourceMode ? blurredPreview(image) : image;
+        photoRect.set(panelRect);
+        if (containBackdrop) {
+            float scale = Math.min(panelRect.width() / picture.getWidth(), panelRect.height() / picture.getHeight());
+            photoRect.inset((panelRect.width() - picture.getWidth() * scale) / 2f,
+                    (panelRect.height() - picture.getHeight() * scale) / 2f);
+        }
+        drawBitmapCrop(canvas, picture, photoRect, Math.round(opacity * 2.55f), backgroundBrightnessFilter());
+        canvas.restoreToCount(save);
+        return true;
+    }
+
     void reloadStyle() {
+        loadBackground();
         boolean nextLowResourceMode = AppPreferences.lowResourceMode(getContext());
         if (lowResourceMode != nextLowResourceMode && artistPortrait != null) artistPortrait.clear();
         lowResourceMode = nextLowResourceMode;
@@ -426,6 +480,14 @@ final class LyricsPanelView extends View {
                 secondary);
         roundCover = AppPreferences.roundCover(getContext(), secondary);
         matchingAnimationEnabled = AppPreferences.matchingAnimation(getContext(), secondary);
+        showArtist = AppPreferences.displayBoolean(getContext(), secondary, "show_artist", false);
+        showSongMetadata = AppPreferences.showMetadata(getContext(), secondary);
+        amllFade = AppPreferences.displayBoolean(getContext(), secondary, "amll_fade", true);
+        amllBlur = AppPreferences.displayBoolean(getContext(), secondary, "amll_blur", true);
+        amllEdge = AppPreferences.displayBoolean(getContext(), secondary, "amll_edge", true);
+        waitingLabel = AppPreferences.displayString(getContext(), secondary, "label_waiting", "等待播放");
+        matchingLabel = AppPreferences.displayString(getContext(), secondary, "label_matching", "正在匹配歌词…");
+        missingLabel = AppPreferences.displayString(getContext(), secondary, "label_missing", "暂无匹配歌词");
         hideMatchingPlaceholder = AppPreferences.hideMatchingPlaceholder(getContext(), secondary);
         matchingAnimationDelayMs = AppPreferences.matchingAnimationDelayMs(getContext(), secondary);
         estimatedWordKaraoke = AppPreferences.estimatedWordKaraoke(getContext(), secondary);
@@ -664,7 +726,7 @@ final class LyricsPanelView extends View {
                 : MusicStateStore.snapshot(lyricOffsetMs);
         if (settingsPreview && !snapshot.active) {
             snapshot = PreviewTrack.SAMPLE;
-        } else if (!compactTextOnly && !"pure".equals(overlayStyle)) {
+        } else if (!compactTextOnly && (!"pure".equals(overlayStyle) || coverBackdrop)) {
             if (artistPortrait == null) artistPortrait = new ArtistPortraitArtwork(getContext(), secondary);
             snapshot = artistPortrait.resolve(getContext(), snapshot, now);
         }
@@ -742,17 +804,18 @@ final class LyricsPanelView extends View {
             canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR);
             drawRefinedBackground(canvas, snapshot.albumArt, refinedUsesLightColors(),
                     refinedAccentColor(), snapshot.playing);
-            if (!blankWhileMatching(snapshot)) {
-                if (FoliaModeCatalog.isOriginalStyle(overlayStyle) && foliaOriginalRenderer != null) {
-                    foliaOriginalRenderer.draw(canvas, snapshot, snapshot.positionMs + lyricOffsetMs, now, density,
-                            lyricColor(0xFFF5F8FF), currentLyricColor(refinedAccentColor()),
-                            inactiveLyricColor(0xFFB9BBC5), 0xFFF5F8FF,
-                            refinedAccentColor(), 0xFFB9BBC5);
-                } else {
-                    foliaRenderer.draw(canvas, snapshot, snapshot.positionMs + lyricOffsetMs, now, density,
-                            lyricColor(0xFFF5F8FF), currentLyricColor(refinedAccentColor()),
-                            inactiveLyricColor(0xFFB9BBC5));
-                }
+            String placeholder = snapshot.timelineLines.isEmpty() ? currentText(snapshot) : "";
+            foliaRenderer.placeholder = placeholder;
+            if (foliaOriginalRenderer != null) foliaOriginalRenderer.placeholder = placeholder;
+            if (FoliaModeCatalog.isOriginalStyle(overlayStyle) && foliaOriginalRenderer != null) {
+                foliaOriginalRenderer.draw(canvas, snapshot, snapshot.positionMs + lyricOffsetMs, now, density,
+                        lyricColor(0xFFF5F8FF), currentLyricColor(refinedAccentColor()),
+                        inactiveLyricColor(0xFFB9BBC5), 0xFFF5F8FF,
+                        refinedAccentColor(), 0xFFB9BBC5);
+            } else {
+                foliaRenderer.draw(canvas, snapshot, snapshot.positionMs + lyricOffsetMs, now, density,
+                        lyricColor(0xFFF5F8FF), currentLyricColor(refinedAccentColor()),
+                        inactiveLyricColor(0xFFB9BBC5));
             }
             drawProgress(canvas, 16f * density, getHeight() - 3f * density,
                     getWidth() - 16f * density, 2f * density, snapshot,
@@ -1458,7 +1521,7 @@ final class LyricsPanelView extends View {
         float height = getHeight();
         float contentScale = ClassicLayoutMath.contentScale(width, height, density);
         float pad = contentPad(18f * density * contentScale);
-        if (opacity > 0) {
+        if (opacity > 0 && !drawPhoto(canvas, snapshot.albumArt)) {
             drawPanelShadow(canvas, 24f * density * contentScale,
                     Color.argb(Math.round(opacity * 2.55f), 6, 15, 27));
             paint.setColor(withAlpha(0x406EE7F2,
@@ -1625,7 +1688,8 @@ final class LyricsPanelView extends View {
             }
             if (kind == CLASSIC_ROW_TITLE) {
                 drawingMetadata = true;
-                String title = snapshot.active ? snapshot.title : "打开音乐播放器并开始播放";
+                String title = snapshot.active ? LyricPlaceholderRules.heading(snapshot.title,
+                        snapshot.artist, showArtist) : "打开音乐播放器并开始播放";
                 if (classicKeepTitleSize) {
                     drawScrollingText(canvas, title, pad, baseline, titleSize, usableWidth,
                             0xFFF6F9FF, LongLineLayout.MODE_MARQUEE, density, Paint.Align.CENTER);
@@ -1737,6 +1801,10 @@ final class LyricsPanelView extends View {
     }
 
     /** Native rendering of Refined Now Playing's 45% / 45% two-column layout. */
+    private boolean hideSongColumn() {
+        return !showSongMetadata && (coverAreaHidden() || !AppPreferences.showCover(getContext(), secondary));
+    }
+
     private void drawRefined(Canvas canvas, MusicSnapshot snapshot, float density) {
         if (fullscreen) {
             drawRefinedFullscreen(canvas, snapshot, density);
@@ -1760,8 +1828,8 @@ final class LyricsPanelView extends View {
 
         float contentScale = canvasAreaScale(560f, 300f, density);
         float pad = contentPad(Math.max(12f * density * contentScale, width * 0.035f));
-        boolean lyricsOnly = "lyrics".equals(refinedDisplayMode);
-        boolean coverOnly = "cover".equals(refinedDisplayMode);
+        boolean lyricsOnly = "lyrics".equals(refinedDisplayMode) || hideSongColumn();
+        boolean coverOnly = !lyricsOnly && "cover".equals(refinedDisplayMode);
         float leftColumnWidth = lyricsOnly ? 0f : width * 0.45f;
         float lyricLeft = lyricsOnly ? pad : Math.max(width * 0.50f, leftColumnWidth + pad);
         float lyricWidth = Math.max(1f, width - lyricLeft - pad);
@@ -1936,7 +2004,7 @@ final class LyricsPanelView extends View {
 
     private void drawPure(Canvas canvas, MusicSnapshot snapshot, float density) {
         int background = configuredBackgroundColor();
-        if (background != 0 && opacity > 0) {
+        if (!drawPhoto(canvas, snapshot.albumArt) && background != 0 && opacity > 0) {
             paint.setColor(withAlpha(background, Math.round(opacity * 2.55f)));
             float radius = Math.min(getWidth(), getHeight()) * panelCornerRadiusRatio(0.10f);
             canvas.drawRoundRect(panelRect, radius, radius, paint);
@@ -1986,16 +2054,25 @@ final class LyricsPanelView extends View {
             }
         }
         boolean showPureTitle = pureShowTitle && snapshot.active && !snapshot.title.isEmpty();
-        int titleLines = 1;
-        if (showPureTitle && LongLineLayout.MODE_WRAP.equals(longLineMode)) {
-            setTextPaint(requestedSize, Typeface.BOLD);
-            titleLines = wrapText(snapshot.title, Math.max(1f, width - 24f * density), 3).size();
+        float artistRatio = MetadataTypeScaleMath.artistSize(1f, 0.78f, artistScalePercent);
+        boolean showPureArtist = snapshot.active && showArtist && artistRatio > 0f && !snapshot.artist.isEmpty();
+        float maxWidth = Math.max(1f, width - 24f * density);
+        int titleLines = showPureTitle ? 1 : 0;
+        int artistLines = showPureArtist ? 1 : 0;
+        if (LongLineLayout.MODE_WRAP.equals(longLineMode)) {
+            if (showPureTitle) {
+                setTextPaintForValue(requestedSize, Typeface.BOLD, snapshot.title);
+                titleLines = wrapText(snapshot.title, maxWidth, 3).size();
+            }
+            if (showPureArtist) {
+                setTextPaintForValue(requestedSize * artistRatio, Typeface.BOLD, snapshot.artist);
+                artistLines = wrapText(snapshot.artist, maxWidth, 2).size();
+            }
         }
-        float titleReserve = showPureTitle ? requestedSize * (titleLines * 1.22f + 0.3f) : 0f;
+        float headingWeight = PureLyricLayout.headingWeight(titleLines, artistLines, artistRatio);
         float availableHeight = Math.max(1f, height - 16f * density);
-        float size = PureLyricLayout.constrainedCurrentSize(requestedSize, availableHeight,
-                count, translatedLineCount, currentTranslated, nextLyricScale,
-                showPureTitle ? titleLines : 0);
+        float size = PureLyricLayout.fitWithHeading(requestedSize, availableHeight,
+                count, translatedLineCount, currentTranslated, nextLyricScale, headingWeight);
         size = Math.max(1f, size);
         float secondarySize = size * nextLyricScale;
         float gap = size * PureLyricLayout.entryGapRatio(count);
@@ -2008,25 +2085,27 @@ final class LyricsPanelView extends View {
                     * secondarySize * (PureLyricLayout.TRANSLATION_SCALE
                     + PureLyricLayout.TRANSLATION_GAP_RATIO);
         }
-        titleReserve = showPureTitle ? size * (titleLines * 1.22f + 0.3f) : 0f;
+        float titleReserve = size * headingWeight;
         groupHeight += titleReserve;
         // 「内容垂直对齐」：留空沿用原本的居中，选顶部时整组歌词真正贴到面板上方（issue #41）。
         float top = contentAlign.isEmpty()
                 ? Math.max(4f * density, (height - groupHeight) * 0.5f)
                 : ClassicLayoutMath.alignedRowShift(contentAlign, 0f, groupHeight,
                         4f * density, Math.max(4f * density, height - 4f * density));
-        float maxWidth = Math.max(1f, width - 24f * density);
         Paint.Align lyricAlign = lyricTextAlign(Paint.Align.CENTER);
         // maxWidth is symmetric, so the centred rows and the left-aligned ones share one column.
         float lyricLeft = (width - maxWidth) * 0.5f;
         int save = canvas.save();
         canvas.clipRect(0f, 0f, width, height);
         boolean drewCurrent = false;
-        if (showPureTitle) {
+        if (showPureTitle || showPureArtist) {
             drawingMetadata = true;
             try {
-                drawScrollingText(canvas, snapshot.title, lyricLeft, top + size, size, maxWidth,
-                        lyricColor(0xFFFFFFFF), longLineMode, density, lyricAlign);
+                if (showPureTitle) drawScrollingText(canvas, snapshot.title, lyricLeft, top + size,
+                        size, maxWidth, lyricColor(0xFFFFFFFF), longLineMode, density, lyricAlign);
+                if (showPureArtist) drawScrollingText(canvas, snapshot.artist, lyricLeft,
+                        top + titleLines * size * 1.22f + size * artistRatio, size * artistRatio,
+                        maxWidth, lyricColor(0xD9FFFFFF), longLineMode, density, lyricAlign, 2);
             } finally {
                 drawingMetadata = false;
             }
@@ -2134,7 +2213,7 @@ final class LyricsPanelView extends View {
         contentWidth = Math.max(width * 0.72f, Math.min(width, contentWidth));
         float contentLeft = (width - contentWidth) * 0.5f;
         float bottom = clampRange(height * 0.05f, 30f * density, 60f * density);
-        boolean lyricsOnly = "lyrics".equals(refinedDisplayMode);
+        boolean lyricsOnly = "lyrics".equals(refinedDisplayMode) || hideSongColumn();
         // 关掉「显示封面」时「只看封面」这一档没有内容可放，退回歌词版，免得整屏空白（issue #197）。
         boolean coverVisible = AppPreferences.showCover(getContext(), secondary)
                 && !coverAreaHidden();
@@ -2189,7 +2268,7 @@ final class LyricsPanelView extends View {
                 : MetadataTypeScaleMath.artistSize(titleSize, 1f, artistScalePercent);
         float metaUnit = Math.max(metaSize, artistSize);
         float groupHeight = (hideCover ? 0f : coverSize + 18f * density)
-                + titleSize + metaUnit * 3.0f;
+                + (showSongMetadata ? titleSize + metaUnit * 3.0f : showPlayerStatus ? metaUnit * 1.6f : 0f);
         float top = Math.max(24f * density, height - bottom - groupHeight);
         float left = contentLeft + Math.min(50f * density,
                 Math.max(0f, infoWidth - coverSize));
@@ -2219,13 +2298,17 @@ final class LyricsPanelView extends View {
         float textWidth = Math.max(1f, infoWidth);
         float y = coverRect.bottom + (hideCover ? 0f : 18f * density) + titleSize;
         drawingMetadata = true;
-        drawRefinedText(canvas, snapshot.active ? snapshot.title : "等待音乐",
-                textLeft, y, titleSize, primaryText, textWidth,
-                Paint.Align.LEFT, Typeface.NORMAL, 255);
-        y += metaUnit * 1.8f;
-        drawRefinedText(canvas, snapshot.artist, textLeft, y, artistSize,
-                secondaryText, textWidth, Paint.Align.LEFT, Typeface.NORMAL, 205);
-        y += metaUnit * 1.55f;
+        if (showSongMetadata) {
+            drawRefinedText(canvas, snapshot.active ? snapshot.title : "等待音乐",
+                    textLeft, y, titleSize, primaryText, textWidth,
+                    Paint.Align.LEFT, Typeface.NORMAL, 255);
+            y += metaUnit * 1.8f;
+            drawRefinedText(canvas, snapshot.artist, textLeft, y, artistSize,
+                    secondaryText, textWidth, Paint.Align.LEFT, Typeface.NORMAL, 205);
+            y += metaUnit * 1.55f;
+        } else {
+            y += metaUnit - titleSize;
+        }
         if (showPlayerStatus) {
             drawRefinedText(canvas, snapshot.sourceName + sourceSuffix(snapshot), textLeft, y,
                     metaSize, secondaryText, textWidth, Paint.Align.LEFT, Typeface.NORMAL, 145);
@@ -2259,7 +2342,7 @@ final class LyricsPanelView extends View {
             float titleSize = 16f * density * contentScale * titleScale;
             float artistSize = MetadataTypeScaleMath.artistSize(titleSize, 0.72f,
                     artistScalePercent);
-            float metadataHeight = titleSize * 1.45f + titleSize * 1.25f + artistSize * 0.4f;
+            float metadataHeight = showSongMetadata ? titleSize * 2.7f + artistSize * 0.4f : 0f;
             float lyricFont = 23f * density * contentScale * textScale;
             float bottom = height - (secondary ? 10f : 42f) * density * contentScale;
             float minLyricStage = Math.max(lyricFont * 2.1f, height * 0.24f);
@@ -2283,7 +2366,7 @@ final class LyricsPanelView extends View {
             canvas.restoreToCount(contentSave);
             return;
         }
-        float leftWidth = width * 0.45f;
+        float leftWidth = hideSongColumn() ? 0f : width * 0.45f;
         float lyricLeft = leftWidth + Math.max(6f * density * contentScale,
                 width * 0.015f);
         float lyricWidth = Math.max(1f, width - lyricLeft - pad);
@@ -2293,7 +2376,7 @@ final class LyricsPanelView extends View {
         drawAmllLyrics(canvas, snapshot, density, lyricLeft, lyricWidth, currentY,
                 height - (secondary ? 10f : 42f) * density * contentScale, contentScale);
 
-        drawProgress(canvas, pad, height - 3f * density * contentScale, leftWidth - pad,
+        drawProgress(canvas, pad, height - 3f * density * contentScale, (leftWidth > 0 ? leftWidth : width) - pad,
                 1.5f * density * contentScale, snapshot, 0x28FFFFFF, 0xD9FFFFFF);
         canvas.restoreToCount(contentSave);
     }
@@ -2322,15 +2405,15 @@ final class LyricsPanelView extends View {
             float infoSize = Math.max(height * 0.02f, 16f * density) * titleScale;
             float infoLeft = coverRect.right + 16f * density;
             float infoWidth = Math.max(1f, width - infoLeft - side);
-            drawAmllSingleLine(canvas, snapshot.active ? snapshot.title : "等待播放",
+            if (showSongMetadata) drawAmllSingleLine(canvas, snapshot.active ? snapshot.title : waitingLabel,
                     infoLeft, coverRect.centerY(), infoSize, Color.WHITE,
                     infoWidth, Typeface.BOLD, 230);
-            drawAmllSingleLine(canvas, snapshot.artist,
+            if (showSongMetadata) drawAmllSingleLine(canvas, snapshot.artist,
                     infoLeft, coverRect.centerY() + infoSize * 1.25f,
                     MetadataTypeScaleMath.artistSize(infoSize, 0.78f, artistScalePercent),
                     Color.WHITE, infoWidth, Typeface.NORMAL, 115);
 
-            float lyricTop = coverRect.bottom + 18f * density;
+            float lyricTop = hideSongColumn() ? side : coverRect.bottom + 18f * density;
             float lyricBottom = height;
             float lyricFont = Math.max(width * 0.08f, 12f * density) * textScale;
             int save = canvas.save();
@@ -2342,7 +2425,7 @@ final class LyricsPanelView extends View {
             canvas.restoreToCount(save);
         } else {
             float leftWidth = width * 0.45f;
-            float lyricLeft = leftWidth;
+            float lyricLeft = hideSongColumn() ? width * 0.08f : leftWidth;
             float lyricRightPadding = (width <= 1600f * density
                     || height <= 1000f * density) ? width * 0.08f : width * 0.15f;
             float lyricWidth = Math.max(1f, width - lyricLeft - lyricRightPadding);
@@ -2357,15 +2440,15 @@ final class LyricsPanelView extends View {
             }
             float infoSize = Math.max(height * 0.02f, 16f * density) * titleScale;
             float infoWidth = hideCover ? Math.max(1f, leftWidth - coverLeft * 2f) : coverSize;
-            drawAmllSingleLine(canvas, snapshot.active ? snapshot.title : "等待播放",
+            if (showSongMetadata) drawAmllSingleLine(canvas, snapshot.active ? snapshot.title : waitingLabel,
                     coverLeft, coverRect.bottom + infoSize * 1.55f, infoSize,
                     Color.WHITE, infoWidth, Typeface.BOLD, 230);
-            drawAmllSingleLine(canvas, snapshot.artist, coverLeft,
+            if (showSongMetadata) drawAmllSingleLine(canvas, snapshot.artist, coverLeft,
                     coverRect.bottom + infoSize * 2.75f,
                     MetadataTypeScaleMath.artistSize(infoSize, 0.78f, artistScalePercent),
                     Color.WHITE, infoWidth, Typeface.NORMAL, 115);
-            float progressY = coverRect.bottom + infoSize * 3.35f;
-            drawProgress(canvas, coverLeft, progressY, coverLeft + infoWidth,
+            float progressY = coverRect.bottom + infoSize * (showSongMetadata ? 3.35f : 0.5f);
+            if (!hideSongColumn()) drawProgress(canvas, coverLeft, progressY, coverLeft + infoWidth,
                     Math.max(2f, height * 0.004f), snapshot, 0x38FFFFFF, 0xD9FFFFFF);
 
             float lyricFont = Math.max(height * 0.05f, width * 0.025f) * textScale;
@@ -2426,8 +2509,9 @@ final class LyricsPanelView extends View {
         float textWidth = stacked ? Math.max(1f, columnWidth - pad * 2f)
                 : (hideCover ? Math.max(1f, columnWidth - pad * 2f)
                 : Math.min(columnWidth - textLeft - pad, coverSize));
+        if (!showSongMetadata) return coverRect.bottom + (hideCover ? 0 : pad);
         float y = coverRect.bottom + titleSize * 1.45f;
-        drawAmllSingleLine(canvas, snapshot.active ? snapshot.title : "等待播放",
+        drawAmllSingleLine(canvas, snapshot.active ? snapshot.title : waitingLabel,
                 textLeft, y, titleSize, 0xFFFFFFFF, textWidth,
                 Typeface.BOLD, 230);
         y += titleSize * 1.25f;
@@ -2497,8 +2581,8 @@ final class LyricsPanelView extends View {
             float centerY = top + refinedLineHeights[i] * 0.5f;
             float edgeFade = clamp(Math.min((centerY + fontSize) / Math.max(1f, currentY),
                     (bottom - centerY + fontSize) / Math.max(1f, bottom - currentY)) * 1.7f);
-            float opacityValue = AmllStyleMotion.lineOpacity(offset, snapshot.playing, previewing)
-                    * edgeFade;
+            float opacityValue = amllFade ? AmllStyleMotion.lineOpacity(offset, snapshot.playing, previewing) : 1f;
+            if (amllEdge) opacityValue *= edgeFade;
             if (offset > 0) opacityValue *= nextLyricOpacity / 100f;
             else if (offset < 0) opacityValue *= previousLyricOpacity / 100f;
             if (opacityValue <= 0.01f || centerY < -fontSize || top > bottom + fontSize) continue;
@@ -2508,7 +2592,7 @@ final class LyricsPanelView extends View {
             int save = canvas.save();
             canvas.scale(scale, scale, left, centerY);
             // AMLL 的远近模糊同样改走离屏位图：面板整体回到硬件渲染（issue #59 后续）。
-            float blurRadius = AmllStyleMotion.lineBlur(offset, snapshot.playing, previewing) * density;
+            float blurRadius = amllBlur ? AmllStyleMotion.lineBlur(offset, snapshot.playing, previewing) * density : 0f;
             int lineColor = withAlpha(inactiveLyricColor(0xFFFFFFFF), 255);
             if (line.interlude) {
                 String held = offset == 0 ? heldAmll : "";
@@ -2568,6 +2652,7 @@ final class LyricsPanelView extends View {
     }
 
     private void drawAmllBackground(Canvas canvas, Bitmap art, boolean playing) {
+        if (drawPhoto(canvas, art)) return;
         if (lowResourceMode) {
             drawRefinedBackground(canvas, null, lyricEnvironmentUsesLightColors(), refinedAccentColor(), false);
             return;
@@ -3258,7 +3343,7 @@ final class LyricsPanelView extends View {
         // 版面预算按两者较大者算，歌手调大也不会压到来源行或歌词。
         float metaUnit = Math.max(metaSize, artistSize);
         float groupHeight = (hideCover ? 0f : coverSize + 18f * density * contentScale)
-                + titleSize + metaUnit * 3.2f;
+                + (showSongMetadata ? titleSize + metaUnit * 3.2f : showPlayerStatus ? metaUnit * 1.6f : 0f);
         float top = "middle".equals(refinedCoverVertical)
                 ? Math.max(pad, (height - groupHeight) / 2f)
                 : Math.max(pad, height - pad - 8f * density * contentScale - groupHeight);
@@ -3294,12 +3379,16 @@ final class LyricsPanelView extends View {
         float anchor = align == Paint.Align.CENTER ? columnWidth / 2f : textLeft;
         float y = cover.bottom + (hideCover ? titleSize : 18f * density * contentScale + titleSize);
         drawingMetadata = true;
-        drawRefinedText(canvas, snapshot.active ? snapshot.title : "等待音乐",
-                anchor, y, titleSize, primaryText, textWidth, align, Typeface.NORMAL, 255);
-        y += metaUnit * 1.55f;
-        drawRefinedText(canvas, snapshot.artist, anchor, y, artistSize,
-                secondaryText, textWidth, align, Typeface.NORMAL, 205);
-        y += metaUnit * 1.38f;
+        if (showSongMetadata) {
+            drawRefinedText(canvas, snapshot.active ? snapshot.title : "等待音乐",
+                    anchor, y, titleSize, primaryText, textWidth, align, Typeface.NORMAL, 255);
+            y += metaUnit * 1.55f;
+            drawRefinedText(canvas, snapshot.artist, anchor, y, artistSize,
+                    secondaryText, textWidth, align, Typeface.NORMAL, 205);
+            y += metaUnit * 1.38f;
+        } else {
+            y += metaUnit - titleSize;
+        }
         if (showPlayerStatus) {
             drawRefinedText(canvas, snapshot.sourceName + sourceSuffix(snapshot), anchor, y,
                     metaSize * 0.88f, secondaryText, textWidth, align, Typeface.NORMAL, 145);
@@ -3491,14 +3580,10 @@ final class LyricsPanelView extends View {
         return withAlpha(color, Math.round(Color.alpha(color) * nextLyricOpacity / 100f));
     }
 
-    /**
-     * 时间段配色在运行中也要按时换（issue #34）：每半分钟对一次本地时钟，生效的深浅色变了就重新
-     * 加载样式。检查很轻（读一个偏好 + 系统时钟），而且只在主题模式为「按时间段」时才做。
-     */
+    /** 每半分钟复查固定时段、日出日落和前台应用规则。 */
     private void refreshScheduledTheme(long nowElapsedMs) {
         if (nowElapsedMs - lastThemeCheckMs < 30_000L) return;
         lastThemeCheckMs = nowElapsedMs;
-        if (!AppPreferences.themeScheduleEnabled(getContext())) return;
         String resolved = AppPreferences.resolvedThemeMode(getContext());
         if (resolved.equals(themeMode)) return;
         reloadStyle();
@@ -3525,7 +3610,7 @@ final class LyricsPanelView extends View {
 
     /** True while the 「正在匹配」 indicator should be on screen. */
     private boolean matchingIndicatorVisible(long nowElapsedMs) {
-        if (hideMatchingPlaceholder || !matchingAnimationEnabled || matchingSinceMs <= 0L) return false;
+        if (hideMatchingPlaceholder || matchingLabel.isEmpty() || !matchingAnimationEnabled || matchingSinceMs <= 0L) return false;
         return nowElapsedMs - matchingSinceMs >= matchingAnimationDelayMs;
     }
 
@@ -4163,7 +4248,8 @@ final class LyricsPanelView extends View {
             List<WrappedChunk> chunks = wrapText(text, width, maxLines);
             for (int index = 0; index < chunks.size(); index++) {
                 String chunk = chunks.get(index).text;
-                float x = align == Paint.Align.CENTER ? left + (width - paint.measureText(chunk)) / 2f : left;
+                float spare = width - paint.measureText(chunk);
+                float x = left + (align == Paint.Align.CENTER ? spare / 2f : align == Paint.Align.RIGHT ? spare : 0f);
                 drawScrollingTextChunk(canvas, chunk, value, chunks.get(index).start,
                         x, baseline + index * size * 1.22f, size, color);
             }
@@ -4301,6 +4387,7 @@ final class LyricsPanelView extends View {
 
     private void drawRefinedBackground(Canvas canvas, Bitmap art, boolean light,
                                        int accent, boolean playing) {
+        if (drawPhoto(canvas, art)) return;
         int configured = configuredBackgroundColor();
         String type = refinedBackgroundType == null ? "blur" : refinedBackgroundType;
         if ("none".equals(type) && configured == 0 && "off".equals(audioVisualMode)) return;
@@ -4902,6 +4989,7 @@ final class LyricsPanelView extends View {
 
     private void drawArtworkBackground(Canvas canvas, Bitmap art, int fallbackA, int fallbackB,
                                        boolean dark) {
+        if (drawPhoto(canvas, art)) return;
         paint.setStyle(Paint.Style.FILL);
         paint.setAlpha(255);
         float radius = fullscreen ? 0f : Math.min(getWidth(), getHeight()) * panelCornerRadiusRatio(0.075f);
@@ -5234,11 +5322,14 @@ final class LyricsPanelView extends View {
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         ATTACHED_PANELS.add(this);
+        loadBackground();
     }
 
     @Override protected void onDetachedFromWindow() {
         if (artistPortrait != null) artistPortrait.clear();
         ATTACHED_PANELS.remove(this);
+        staticBackground = null;
+        backgroundToken = "";
         foliaRenderer.clear();
         if (foliaOriginalRenderer != null) foliaOriginalRenderer.clear();
         // 排给动态背景的 vsync 回调必须撤掉，否则视图已经不在窗口上还会被唤醒一次。
@@ -5396,21 +5487,21 @@ final class LyricsPanelView extends View {
     }
 
     private String currentText(MusicSnapshot snapshot) {
-        if (!snapshot.active) return "等待播放";
+        if (!snapshot.active) return waitingLabel;
         if (blankWhileMatching(snapshot)) return "";
         if (!snapshot.lyricLoaded && !snapshot.lyricAvailable) {
             // 匹配动画出现后这个位置显示歌名，匹配进度交给底部的发散小点（issue #45）；
             // 动画关闭或还没到延迟时，仍然是原来的静止文字。
-            if (matchingIndicatorVisible(SystemClock.elapsedRealtime()) && !snapshot.title.isEmpty()) {
+            if ("正在匹配歌词…".equals(matchingLabel) && matchingIndicatorVisible(SystemClock.elapsedRealtime()) && !snapshot.title.isEmpty()) {
                 return snapshot.title;
             }
-            return "正在匹配歌词…";
+            return matchingLabel;
         }
         // 「无歌词时不要占位文案」（issue #67）：只在确定没有可用歌词时留白；匹配中的文案保留。
         if (AppPreferences.hideNoLyricPlaceholder(getContext(), secondary) && !snapshot.lyricAvailable) {
             return "";
         }
-        if (!snapshot.lyricAvailable) return "暂无匹配歌词";
+        if (!snapshot.lyricAvailable) return missingLabel;
         if (snapshot.lyrics.interlude) return "♪  ·  ·  ·";
         if (snapshot.lyrics.lyric.isEmpty()) return "即将开始";
         return snapshot.lyrics.lyric;

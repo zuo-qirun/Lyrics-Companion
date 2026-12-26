@@ -8,6 +8,38 @@ import android.os.Looper;
 
 /** Restores only explicitly remembered overlays after Android has completed a boot. */
 public final class OverlayStartupReceiver extends BroadcastReceiver {
+    // Keep the foreground service alive during the delay. A delayed broadcast alone may
+    // lose the boot-time foreground-service start exemption on newer Android versions.
+    private static final Handler handler = new Handler(Looper.getMainLooper());
+    private static Runnable pending;
+
+    static int delaySeconds(Context context) {
+        return Math.max(0, Math.min(300, AppPreferences.get(context).getInt("startup_delay", 0)));
+    }
+
+    static boolean waiting() { return pending != null; }
+
+    static void cancel() {
+        if (pending != null) handler.removeCallbacks(pending);
+        pending = null;
+    }
+
+    static void restore(Context context, String reason) {
+        if (!AppPreferences.autoStartOverlays(context) || pending != null) return;
+        int delay = delaySeconds(context);
+        if (delay == 0) {
+            LyricsDisplayService.startRememberedFromSystem(context, reason);
+            return;
+        }
+        Context app = context.getApplicationContext();
+        pending = () -> {
+            pending = null;
+            LyricsDisplayService.startRememberedFromSystem(app, reason);
+        };
+        handler.postDelayed(pending, delay * 1000L);
+        LyricsDisplayService.startOrRefresh(app);
+    }
+
     @Override public void onReceive(Context context, Intent intent) {
         String action = intent == null ? "" : intent.getAction();
         // Preferences live in credential-protected storage. A direct-boot broadcast arrives
@@ -18,14 +50,7 @@ public final class OverlayStartupReceiver extends BroadcastReceiver {
                 || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)
                 || "android.intent.action.QUICKBOOT_POWERON".equals(action)
                 || "com.htc.intent.action.QUICKBOOT_POWERON".equals(action)) {
-            LyricsDisplayService.startRememberedFromSystem(context, "boot");
-            // Some dashboards deliver BOOT_COMPLETED before the status area accepts overlay
-            // windows. Replaying the same remembered targets is idempotent and lets the
-            // service's status-strip retry path attach after SystemUI has settled.
-            Context appContext = context.getApplicationContext();
-            new Handler(Looper.getMainLooper()).postDelayed(
-                    () -> LyricsDisplayService.startRememberedFromSystem(appContext, "boot_retry"),
-                    3_000L);
+            restore(context, "boot");
         }
     }
 }

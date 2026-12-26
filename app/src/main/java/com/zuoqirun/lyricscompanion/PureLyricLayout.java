@@ -50,6 +50,18 @@ final class PureLyricLayout {
                                         int lineCount, int translatedLineCount,
                                         boolean currentTranslated, float secondaryScale,
                                         int titleLines) {
+        return fitWithHeading(requestedSize, availableHeight, lineCount, translatedLineCount,
+                currentTranslated, secondaryScale, headingWeight(Math.min(3, titleLines), 0, 0f));
+    }
+
+    static float headingWeight(int titleLines, int artistLines, float artistRatio) {
+        float lines = Math.max(0, titleLines) + Math.max(0, artistLines) * Math.max(0f, artistRatio);
+        return lines > 0 ? lines * 1.22f + 0.3f : 0f;
+    }
+
+    static float fitWithHeading(float requestedSize, float availableHeight, int lineCount,
+                                int translatedLineCount, boolean currentTranslated,
+                                float secondaryScale, float headingWeight) {
         int count = Math.max(1, lineCount);
         float safeScale = Math.max(0.35f, secondaryScale);
         int translations = Math.max(0, Math.min(count, translatedLineCount));
@@ -61,7 +73,7 @@ final class PureLyricLayout {
                 * (TRANSLATION_SCALE + TRANSLATION_GAP_RATIO);
         float scalable = 1f + (count - 1) * safeScale + translatedWeight
                 + (count - 1) * entryGapRatio(count)
-                + (titleLines > 0 ? Math.min(3, titleLines) * 1.22f + 0.3f : 0f);
+                + headingWeight;
         float capped = Math.max(1f, availableHeight) / Math.max(1f, scalable);
         return Math.min(requestedSize, capped);
     }

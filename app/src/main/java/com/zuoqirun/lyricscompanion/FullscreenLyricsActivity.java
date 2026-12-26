@@ -119,7 +119,7 @@ public final class FullscreenLyricsActivity extends AppCompatActivity {
         if (exitButton == null) return;
         closeHandler.removeCallbacks(weakenClose);
         String mode = AppPreferences.fullscreenCloseMode(this);
-        exitButton.setVisibility("hidden".equals(mode) ? View.GONE : View.VISIBLE);
+        exitButton.setVisibility(View.VISIBLE);
         exitButton.setAlpha(1f);
         if ("fade".equals(mode)) closeHandler.postDelayed(weakenClose, 3_000L);
     }

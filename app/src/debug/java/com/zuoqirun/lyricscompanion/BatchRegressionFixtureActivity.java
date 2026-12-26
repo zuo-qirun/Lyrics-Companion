@@ -39,6 +39,7 @@ public final class BatchRegressionFixtureActivity extends Activity {
             require(!OnboardingState.pending(isolated), "Completed onboarding returned");
             checkMemories(isolated);
             checkTextAndRotation(isolated);
+            checkThemeAndPlaceholders(isolated);
             checkGradient();
             if (android.os.Build.VERSION.SDK_INT >= 21) NotificationFixture.check(isolated);
             setContentView(new Gallery(isolated));
@@ -66,20 +67,36 @@ public final class BatchRegressionFixtureActivity extends Activity {
         AppPreferences.setOverlayStyle(context, true, "pure");
         AppPreferences.putOverlayPosition(context, false, AppPreferences.overlayPositionKey(false, "pure", true), 70);
         AppPreferences.putOverlayPosition(context, false, AppPreferences.overlayPositionKey(false, "pure", false), 120);
-        AppPreferences.savePositionMemory(context, false, 1, 0, 0);
-        AppPreferences.savePositionMemory(context, true, 1, 50, 60);
-        require(!AppPreferences.restorePositionMemory(context, false, 2), "Empty memory must not move the window");
+        AppPreferences.get(context).edit().putString(AppPreferences.KEY_OVERLAY_CLOSE_MODE, "hidden")
+                .putString(AppPreferences.KEY_FULLSCREEN_CLOSE_MODE, "hidden").apply();
+        require("fade".equals(AppPreferences.overlayCloseMode(context)), "Hidden unlock survived");
+        require("fade".equals(AppPreferences.fullscreenCloseMode(context)), "Hidden exit survived");
+        AppPreferences.setInteraction(context, false, "fixed");
+        require(AppPreferences.dragLocked(context, false) && !AppPreferences.overlayPositionLocked(context, false)
+                && !AppPreferences.overlayTouchThrough(context, false), "Fixed mode consumed clicks");
+        require("free".equals(AppPreferences.interaction(context, true)), "Secondary interaction changed");
+        AppPreferences.setPanelWidthDp(context, false, 480);
+        AppPreferences.putDisplayInt(context, false, AppPreferences.KEY_TEXT_SCALE, 145);
+        AppPreferences.savePositionMemory(context, false, 1, 0, 0, true);
+        AppPreferences.savePositionMemory(context, true, 1, 50, 60, true);
+        require(!AppPreferences.restorePositionMemory(context, false, 2, true, 1000), "Empty memory must not move the window");
         AppPreferences.putOverlayPosition(context, false, AppPreferences.overlayPositionKey(false, "pure", true), 180);
-        AppPreferences.restorePositionMemory(context, false, 1);
+        AppPreferences.setPanelWidthDp(context, false, 610);
+        AppPreferences.putDisplayInt(context, false, AppPreferences.KEY_TEXT_SCALE, 80);
+        require(!AppPreferences.restorePositionMemory(context, false, 1, false, 600), "Portrait leaked");
+        AppPreferences.restorePositionMemory(context, false, 1, true, 1000);
+        require(AppPreferences.panelWidthDp(context, false) == 480, "Width not restored");
+        require(AppPreferences.displayInt(context, false, AppPreferences.KEY_TEXT_SCALE, 100) == 145,
+                "Scale not restored");
         require(AppPreferences.overlayPosition(context, false, "pure", true, 0) == 70, "Main memory failed");
-        AppPreferences.restorePositionMemory(context, true, 1);
+        AppPreferences.restorePositionMemory(context, true, 1, true, 1000);
         require(AppPreferences.overlayPosition(context, true, "pure", true, 0) == 50, "Secondary memory failed");
         Context extra = new DisplaySlotContext(context, 2);
         Context other = new DisplaySlotContext(context, 3);
         AppPreferences.setOverlayStyle(extra, true, "pure");
         AppPreferences.setOverlayStyle(other, true, "pure");
-        AppPreferences.savePositionMemory(extra, true, 1, 300, 200);
-        require(!AppPreferences.restorePositionMemory(other, true, 1), "Extra memories leaked between slots");
+        AppPreferences.savePositionMemory(extra, true, 1, 300, 200, true);
+        require(!AppPreferences.restorePositionMemory(other, true, 1, true, 1000), "Extra memories leaked between slots");
         AppearancePresets.apply(context, false, 1, 700, 400);
         require(AppPreferences.backgroundDarkColor(context, false) == 0, "Immersive preset hid artwork behind a solid colour");
         require("pure".equals(AppPreferences.overlayStyle(context, true)), "Preset changed secondary style");
@@ -108,6 +125,39 @@ public final class BatchRegressionFixtureActivity extends Activity {
         require(artwork.resolve(context, snapshot, now + 1000L).albumArt == album, "Disabling portraits lost album art");
         artwork.clear(); album.recycle();
         Log.i("BatchFixture", "PASS: portrait composition, crossfade, contain framing, disabling restores album art");
+    }
+
+    private void checkThemeAndPlaceholders(Context context) throws Exception {
+        AppPreferences.setThemeMode(context, "auto");
+        AppPreferences.setThemeScheduleEnabled(context, false);
+        AppPreferences.get(context).edit().putBoolean(ThemeEnvironment.SOLAR, true).apply();
+        AppPreferences.setThemeScheduleStartMinute(context, 1110);
+        AppPreferences.setThemeScheduleEndMinute(context, 390);
+        require(AppPreferences.themeScheduleStartMinute(context) == 1110
+                && AppPreferences.themeScheduleEndMinute(context) == 390, "Minutes truncated");
+        Method refresh = LyricsPanelView.class.getDeclaredMethod("refreshScheduledTheme", long.class);
+        refresh.setAccessible(true);
+        java.lang.reflect.Field mode = LyricsPanelView.class.getDeclaredField("themeMode");
+        mode.setAccessible(true);
+        Method label = LyricsPanelView.class.getDeclaredMethod("currentText", MusicSnapshot.class);
+        label.setAccessible(true);
+        MusicSnapshot loading = new MusicSnapshot(true, true, "Test", "Song", "Artist",
+                null, 10000, 0, false, false, "", LrcTimeline.At.EMPTY);
+        MusicSnapshot missing = new MusicSnapshot(true, true, "Test", "Song", "Artist",
+                null, 10000, 0, true, false, "", LrcTimeline.At.EMPTY);
+        for (String style : new String[]{"default", "folia", "folia_original"}) {
+            AppPreferences.setOverlayStyle(context, false, style);
+            AppPreferences.putDisplayBoolean(context, false, AppPreferences.KEY_HIDE_MATCHING_PLACEHOLDER, true);
+            AppPreferences.putDisplayString(context, false, "label_missing", "无结果");
+            LyricsPanelView panel = new LyricsPanelView(context);
+            mode.set(panel, "stale");
+            refresh.invoke(panel, 31000L);
+            require(AppPreferences.resolvedThemeMode(context).equals(mode.get(panel)), "Solar refresh skipped");
+            require("".equals(label.invoke(panel, loading)), "Matching label was visible");
+            require("无结果".equals(label.invoke(panel, missing)), "Miss was labelled as matching");
+            require("等待播放".equals(label.invoke(panel, MusicSnapshot.EMPTY)), "Wait state was hidden");
+        }
+        Log.i("BatchFixture", "PASS: solar-only refresh, minute precision and Folia placeholder states");
     }
 
     private void checkTextAndRotation(Context context) throws Exception {
