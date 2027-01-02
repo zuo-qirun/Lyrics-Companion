@@ -9,22 +9,29 @@ import android.widget.FrameLayout;
 final class PanelPreview extends FrameLayout {
     private final LyricsPanelView panel;
     private final boolean secondary;
+    private final boolean topStrip;
 
     PanelPreview(Context context, boolean secondary) {
+        this(context, secondary, false);
+    }
+
+    PanelPreview(Context context, boolean secondary, boolean topStrip) {
         super(context);
         this.secondary = secondary;
-        panel = new LyricsPanelView(context, secondary);
+        this.topStrip = topStrip;
+        panel = new LyricsPanelView(context, secondary, false, topStrip);
         panel.enableSettingsPreview();
         addView(panel, new LayoutParams(1, 1, Gravity.CENTER));
-        setBackgroundColor(0xFF111F32);
+        setBackground(SettingsStyleHelper.fill(context, 0xFF17181C, 18));
         reloadStyle();
     }
 
     void reloadStyle() {
         panel.reloadStyle();
         float density = getResources().getDisplayMetrics().density;
-        int width = AppPreferences.panelWidthDp(getContext(), secondary);
-        int height = AppPreferences.panelHeightDp(getContext(), secondary);
+        int width = topStrip ? getResources().getConfiguration().screenWidthDp
+                : AppPreferences.panelWidthDp(getContext(), secondary);
+        int height = topStrip ? 86 : AppPreferences.panelHeightDp(getContext(), secondary);
         LayoutParams params = (LayoutParams) panel.getLayoutParams();
         // Limit backing bitmaps on high-density phones and large external displays.
         float scale = Math.min(density, 1600f / Math.max(1, Math.max(width, height)));

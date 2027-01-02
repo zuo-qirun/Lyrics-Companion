@@ -11,22 +11,22 @@ import android.widget.Spinner;
 import android.widget.TextView;
 import android.view.View;
 
-import androidx.appcompat.app.AppCompatActivity;
-
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.materialswitch.MaterialSwitch;
-import com.google.android.material.shape.MaterialShapeDrawable;
 
 /** Settings for the transparent lyric strip embedded around the system status area. */
 @SuppressLint("SetTextI18n")
-public final class StatusLyricSettingsActivity extends AppCompatActivity {
+public final class StatusLyricSettingsActivity extends SettingsActivity {
     private LyricsPanelView previewPanel;
+    private LinearLayout rowMode;
+    private LinearLayout nextLine;
+    private TextView blurNote;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
-        scroll.setBackgroundColor(0xFF07111F);
+        scroll.setBackgroundColor(0xFF101114);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(18), dp(12), dp(18), dp(32));
@@ -34,15 +34,17 @@ public final class StatusLyricSettingsActivity extends AppCompatActivity {
 
         MaterialToolbar toolbar = new MaterialToolbar(this);
         toolbar.setTitle("顶部歌词条");
-        toolbar.setSubtitle("透明叠加在状态栏区域，系统图标仍由系统显示");
+        toolbar.setSubtitle("仅调整顶部歌词条");
         toolbar.setTitleTextColor(Color.WHITE);
         toolbar.setSubtitleTextColor(0xFFA9B6C8);
-        toolbar.setNavigationIcon(android.R.drawable.ic_menu_close_clear_cancel);
+        toolbar.setNavigationIcon(new SettingsIcon(SettingsIcon.Symbol.BACK, SettingsStyleHelper.COLOR_VALUE, dp(24)));
+        toolbar.setNavigationContentDescription("返回");
         toolbar.setNavigationOnClickListener(v -> finish());
         root.addView(toolbar, new LinearLayout.LayoutParams(-1, dp(70)));
 
         LinearLayout preview = card("预览");
         previewPanel = new LyricsPanelView(this, false, false, true);
+        previewPanel.enableSettingsPreview();
         preview.addView(previewPanel, new LinearLayout.LayoutParams(-1, dp(86)));
         addCard(root, preview);
 
@@ -53,7 +55,8 @@ public final class StatusLyricSettingsActivity extends AppCompatActivity {
                 AppPreferences.KEY_TOP_LYRIC_REGION_PERCENT);
         addChoice(layout, "垂直位置", new String[]{"沿用原位置", "屏幕贴顶", "系统状态栏同高（单行）"},
                 new String[]{"legacy", "top", "status"}, AppPreferences.KEY_TOP_LYRIC_PLACEMENT, "legacy");
-        addChoice(layout, "歌词行数", new String[]{"双行", "单行", "自动（有翻译或下一句时双行）"},
+        rowMode = group(layout);
+        addChoice(rowMode, "歌词行数", new String[]{"双行", "单行", "自动（有翻译或下一句时双行）"},
                 new String[]{"double", "single", "auto"}, AppPreferences.KEY_TOP_LYRIC_ROWS, "double");
         addChoice(layout, "区域水平对齐", new String[]{"居中", "靠左", "靠右"},
                 new String[]{"center", "left", "right"}, AppPreferences.KEY_TOP_LYRIC_ALIGN, "center");
@@ -69,15 +72,16 @@ public final class StatusLyricSettingsActivity extends AppCompatActivity {
                 AppPreferences.KEY_TOP_LYRIC_OFFSET_X_DP);
         addSeek(layout, "垂直偏移", -240, 240, AppPreferences.topLyricOffsetYDp(this), " dp",
                 AppPreferences.KEY_TOP_LYRIC_OFFSET_Y_DP);
-        addSeek(layout, "下一句字号", 45, 160, AppPreferences.topLyricNextFontScale(this), "%",
+        nextLine = group(layout);
+        addSeek(nextLine, "第二行字号", 45, 160, AppPreferences.topLyricNextFontScale(this), "%",
                 AppPreferences.KEY_TOP_LYRIC_NEXT_FONT_SCALE);
-        addToggle(layout, "显示歌词翻译（替代下一句）",
+        addToggle(nextLine, "第二行优先显示翻译",
                 AppPreferences.KEY_TOP_LYRIC_SHOW_TRANSLATION,
                 AppPreferences.topLyricShowTranslation(this));
         addToggle(layout, "显示律动条", AppPreferences.KEY_TOP_LYRIC_SPECTRUM,
                 AppPreferences.topLyricSpectrum(this));
-        TextView layoutNote = text("宽度可调到 10%，不再限制为 160dp；留白可避开车况与时钟。状态栏对齐使用系统报告的高度并显示单行；ROM 未报告高度时使用 20dp。顶部条为外挂悬浮窗，无法嵌入原车桌面或自动识别其图标。", 12,
-                0xFF8392A8, false);
+        TextView layoutNote = text("左右留白可避开车况和时钟。与状态栏同高时只能显示一行。", 12,
+                0xFFB2B4BF, false);
         layoutNote.setLineSpacing(0f, 1.2f);
         layoutNote.setPadding(0, dp(8), 0, 0);
         layout.addView(layoutNote);
@@ -113,7 +117,7 @@ public final class StatusLyricSettingsActivity extends AppCompatActivity {
         textEffects.addView(effectParameters);
         updateEffectParameters(initialEffect, effectParameters, effectMotion, effectSpeed);
         textEffects.addView(text("15 项特效及参数只作用于顶部歌词条。卡拉 OK 无逐字数据时按句长估算，速度跟随播放；关闭动画停用动态项，保留镜像与磨砂。低帧率也会限制本条的逐字、粒子与律动重绘。", 12,
-                0xFF8392A8, false));
+                0xFFB2B4BF, false));
         addCard(root, textEffects);
         LinearLayout effects = card("歌词粒子与消散");
         // The strip is its own display object: the dissolve family below is stored separately
@@ -135,32 +139,30 @@ public final class StatusLyricSettingsActivity extends AppCompatActivity {
                 AppPreferences.topLyricPreviousOpacity(this), "%",
                 AppPreferences.KEY_TOP_LYRIC_PREVIOUS_OPACITY);
         TextView effectsNote = text("这些选项只作用于顶部歌词条，不影响主屏；首次调整前沿用主屏设置。",
-                12, 0xFF8392A8, false);
+                12, 0xFFB2B4BF, false);
         effectsNote.setLineSpacing(0f, 1.2f);
         effectsNote.setPadding(0, dp(8), 0, 0);
         effects.addView(effectsNote);
         addCard(root, effects);
 
         LinearLayout colors = card("颜色与描边");
-        com.google.android.material.button.MaterialButton editColors =
-                new com.google.android.material.button.MaterialButton(this);
-        editColors.setText("调整顶部条颜色与描边  ›");
-        editColors.setOnClickListener(v -> startActivity(new android.content.Intent(this, ColorSettingsActivity.class)
-                .putExtra(ColorSettingsActivity.EXTRA_SCOPE, 2)));
-        colors.addView(editColors, new LinearLayout.LayoutParams(-1, -2));
+        colors.addView(new SettingsRow(this, "顶部条颜色与描边", "仅影响顶部歌词条", () ->
+                startActivity(new android.content.Intent(this, ColorSettingsActivity.class)
+                        .putExtra(ColorSettingsActivity.EXTRA_SCOPE, 2))));
         addCard(root, colors);
 
         LinearLayout background = card("背景样式");
         addChoice(background, "顶部条配色环境", new String[]{"跟随应用 / 系统昼夜", "浅色背景（固定深色歌词）", "深色背景（固定浅色歌词）"},
                 new String[]{"auto", "light", "dark"}, AppPreferences.KEY_TOP_LYRIC_COLOR_ENVIRONMENT, "auto");
-        TextView colorEnvironmentNote = text("系统昼夜模式与桌面状态栏图标颜色可能不同。动态壁纸或地图下看不清时，可在这里单独指定顶部条配色环境；应用无法读取其他窗口的实际图标颜色。", 12, 0xFF8392A8, false);
+        TextView colorEnvironmentNote = text("系统昼夜模式与桌面状态栏图标颜色可能不同。动态壁纸或地图下看不清时，可在这里单独指定顶部条配色环境；应用无法读取其他窗口的实际图标颜色。", 12, 0xFFB2B4BF, false);
         colorEnvironmentNote.setPadding(0, dp(8), 0, dp(8));
         background.addView(colorEnvironmentNote);
         addBackgroundChoice(background);
-        TextView backgroundNote = text("毛玻璃需要系统支持跨窗口模糊，不支持时降级为浅色半透明。", 12,
-                0xFF8392A8, false);
-        backgroundNote.setPadding(0, dp(8), 0, 0);
-        background.addView(backgroundNote);
+        blurNote = text("毛玻璃需要系统支持跨窗口模糊，不支持时降级为浅色半透明。", 12,
+                0xFFB2B4BF, false);
+        blurNote.setPadding(0, dp(8), 0, 0);
+        background.addView(blurNote);
+        refreshLayoutOptions();
         addCard(root, background);
 
         setContentView(scroll);
@@ -189,7 +191,7 @@ public final class StatusLyricSettingsActivity extends AppCompatActivity {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(0, dp(12), 0, 0);
         row.addView(text(title, 14, 0xFFD7E1EE, true), new LinearLayout.LayoutParams(0, -2, 1f));
-        TextView value = text(format(initial, suffix), 13, 0xFF6EE7F2, true);
+        TextView value = text(format(initial, suffix), 13, 0xFF74B9FF, true);
         row.addView(value);
         parent.addView(row);
         SeekBar seek = new SeekBar(this);
@@ -226,10 +228,7 @@ public final class StatusLyricSettingsActivity extends AppCompatActivity {
 
     private MaterialSwitch addToggle(LinearLayout parent, String title, String key,
                                      boolean initial, Runnable afterChange) {
-        MaterialSwitch toggle = new MaterialSwitch(this);
-        toggle.setText(title);
-        toggle.setTextColor(0xFFF1F5FA);
-        toggle.setPadding(0, dp(8), 0, dp(8));
+        MaterialSwitch toggle = SettingsStyleHelper.toggle(this, title, "");
         toggle.setChecked(initial);
         toggle.setOnCheckedChangeListener((button, checked) -> {
             AppPreferences.get(this).edit().putBoolean(key, checked).apply();
@@ -261,7 +260,7 @@ public final class StatusLyricSettingsActivity extends AppCompatActivity {
     private void addChoiceValue(LinearLayout parent, String title, String[] labels, String[] values,
                                 String initial, ChoiceChange onChange) {
         parent.addView(text(title, 14, 0xFFD7E1EE, true));
-        Spinner spinner = new Spinner(this);
+        Spinner spinner = SettingsStyleHelper.choice(this);
         spinner.setAdapter(new ThemedSpinnerAdapter<>(this, labels));
         for (int i = 0; i < values.length; i++) if (values[i].equals(initial)) {
             spinner.setSelection(i, false); break;
@@ -273,12 +272,13 @@ public final class StatusLyricSettingsActivity extends AppCompatActivity {
                 if (values[position].equals(selected)) return;
                 selected = values[position];
                 onChange.accept(selected);
+                refreshLayoutOptions();
                 updatePreview();
                 AppPreferences.changed(StatusLyricSettingsActivity.this);
             }
             @Override public void onNothingSelected(android.widget.AdapterView<?> parentView) { }
         });
-        parent.addView(spinner, new LinearLayout.LayoutParams(-1, dp(48)));
+        parent.addView(spinner, new LinearLayout.LayoutParams(-1, -2));
     }
 
     private static void updateEffectParameters(String value, View parameters, View motion, View speed) {
@@ -287,20 +287,28 @@ public final class StatusLyricSettingsActivity extends AppCompatActivity {
         speed.setVisibility("karaoke".equals(value) ? View.GONE : View.VISIBLE);
     }
 
+    private LinearLayout group(LinearLayout parent) {
+        LinearLayout group = new LinearLayout(this);
+        group.setOrientation(LinearLayout.VERTICAL);
+        parent.addView(group);
+        return group;
+    }
+
+    private void refreshLayoutOptions() {
+        boolean status = "status".equals(AppPreferences.get(this)
+                .getString(AppPreferences.KEY_TOP_LYRIC_PLACEMENT, "legacy"));
+        String rows = AppPreferences.get(this).getString(AppPreferences.KEY_TOP_LYRIC_ROWS, "double");
+        rowMode.setVisibility(status ? View.GONE : View.VISIBLE);
+        nextLine.setVisibility(TopLyricLayout.secondRow(rows, status, true) ? View.VISIBLE : View.GONE);
+        blurNote.setVisibility("blur".equals(AppPreferences.topLyricBackground(this)) ? View.VISIBLE : View.GONE);
+    }
+
     private void updatePreview() {
         if (previewPanel != null) previewPanel.reloadStyle();
     }
 
     private LinearLayout card(String title) {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(15), dp(14), dp(15), dp(15));
-        MaterialShapeDrawable surface = new MaterialShapeDrawable();
-        surface.setFillColor(android.content.res.ColorStateList.valueOf(0xFF101E31));
-        surface.setCornerSize(dp(20));
-        card.setBackground(surface);
-        card.addView(text(title, 13, 0xFF6EE7F2, true));
-        return card;
+        return SettingsStyleHelper.createCard(this, title);
     }
 
     private void addCard(LinearLayout root, LinearLayout card) {

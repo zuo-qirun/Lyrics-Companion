@@ -2,7 +2,6 @@ package com.zuoqirun.lyricscompanion;
 
 import android.annotation.SuppressLint;
 import android.content.SharedPreferences;
-import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -12,19 +11,15 @@ import android.widget.LinearLayout;
 import android.widget.Spinner;
 import android.widget.TextView;
 
-import androidx.appcompat.app.AppCompatActivity;
-
 import com.google.android.material.materialswitch.MaterialSwitch;
-import com.google.android.material.shape.MaterialShapeDrawable;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /** The single entry point for every user-selectable overlay color. */
 @SuppressLint("SetTextI18n")
-public final class ColorSettingsActivity extends AppCompatActivity implements DisplaySlotHost {
+public final class ColorSettingsActivity extends SettingsActivity implements DisplaySlotHost {
     static final String EXTRA_SCOPE = "scope";
-    private LinearLayout root;
     private SettingsNavigator navigation;
     private boolean ready;
     private LinearLayout colorHost;
@@ -32,8 +27,7 @@ public final class ColorSettingsActivity extends AppCompatActivity implements Di
     /** Which screen the colors currently on show belong to; 0 for the top strip's own palette. */
     private int displaySlot;
     /** 页内实时预览与它的容器（issue #24）。 */
-    private LinearLayout previewHost;
-    private LyricsPanelView colorPreview;
+    private PanelPreview colorPreview;
 
     @Override public SharedPreferences displaySlotPreferences() {
         return DisplaySlotContext.preferencesFor(this, displaySlot);
@@ -50,52 +44,40 @@ public final class ColorSettingsActivity extends AppCompatActivity implements Di
                 + " · " + DisplaySettingsActivity.styleName(style);
         navigation = new SettingsNavigator(this, "颜色与描边", scopeLabel, style,
                 new SettingsValues(this, displaySlot > 0));
-        root = navigation.content;
+        colorPreview = new PanelPreview(this, displaySlot > DisplaySlotRegistry.MAIN_SLOT, selectedScope == 2);
+        navigation.attachPreview(colorPreview);
 
-        // 预设配色方案（issue #131）：放在页面最顶部，一键套用本屏 × 当前样式。
         if (selectedScope != 2) addPresetCard();
 
-        // 页内实时预览（issue #24）。
-        previewHost = new LinearLayout(this);
-        previewHost.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams previewParams = new LinearLayout.LayoutParams(-1, -2);
-        previewParams.topMargin = dp(8);
-        LinearLayout previewCard = card("效果预览");
-        com.google.android.material.button.MaterialButton previewToggle = new com.google.android.material.button.MaterialButton(this);
-        previewToggle.setText("查看 / 收起效果预览");
-        previewToggle.setOnClickListener(v -> previewHost.setVisibility(
-                previewHost.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
-        previewHost.setVisibility(View.GONE);
-        previewCard.addView(previewToggle);
-        previewCard.addView(previewHost, previewParams);
-        navigation.addSection(previewCard, SettingsCatalog.Category.COMMON, "效果预览");
-
         LinearLayout rules = card("颜色规则");
-        MaterialSwitch followLyrics = toggle("悬浮歌词跟随深浅环境",
-                AppPreferences.lyricsFollowTheme(this));
-        followLyrics.setOnCheckedChangeListener((button, checked) -> {
-            AppPreferences.setLyricsFollowTheme(this, checked);
-            changed();
-            rebuildColors();
-        });
-        LinearLayout followLyricsRow = navigation.row(rules, AppPreferences.KEY_LYRICS_FOLLOW_THEME, "歌词跟随深浅环境");
-        followLyricsRow.addView(followLyrics);
-        navigation.scopeNote(followLyricsRow, AppPreferences.KEY_LYRICS_FOLLOW_THEME);
-        MaterialSwitch followStatus = toggle("顶部歌词条跟随深浅环境",
-                AppPreferences.statusLyricFollowTheme(this));
-        followStatus.setOnCheckedChangeListener((button, checked) -> {
-            AppPreferences.get(this).edit()
-                    .putBoolean(AppPreferences.KEY_STATUS_LYRIC_FOLLOW_THEME, checked).apply();
-            changed();
-            rebuildColors();
-        });
-        LinearLayout followStatusRow = navigation.row(rules, AppPreferences.KEY_STATUS_LYRIC_FOLLOW_THEME, "顶部歌词条跟随深浅环境");
-        followStatusRow.addView(followStatus);
-        navigation.scopeNote(followStatusRow, AppPreferences.KEY_STATUS_LYRIC_FOLLOW_THEME);
+        if (selectedScope == 2) {
+            MaterialSwitch followStatus = toggle("顶部歌词条跟随深浅环境",
+                    AppPreferences.statusLyricFollowTheme(this));
+            followStatus.setOnCheckedChangeListener((button, checked) -> {
+                AppPreferences.get(this).edit()
+                        .putBoolean(AppPreferences.KEY_STATUS_LYRIC_FOLLOW_THEME, checked).apply();
+                changed();
+                rebuildColors();
+            });
+            LinearLayout followStatusRow = navigation.row(rules, AppPreferences.KEY_STATUS_LYRIC_FOLLOW_THEME, "顶部歌词条跟随深浅环境");
+            followStatusRow.addView(followStatus);
+            navigation.scopeNote(followStatusRow, AppPreferences.KEY_STATUS_LYRIC_FOLLOW_THEME);
+        } else {
+            MaterialSwitch followLyrics = toggle("悬浮歌词跟随深浅环境",
+                    AppPreferences.lyricsFollowTheme(this));
+            followLyrics.setOnCheckedChangeListener((button, checked) -> {
+                AppPreferences.setLyricsFollowTheme(this, checked);
+                changed();
+                rebuildColors();
+            });
+            LinearLayout followLyricsRow = navigation.row(rules, AppPreferences.KEY_LYRICS_FOLLOW_THEME, "歌词跟随深浅环境");
+            followLyricsRow.addView(followLyrics);
+            navigation.scopeNote(followLyricsRow, AppPreferences.KEY_LYRICS_FOLLOW_THEME);
+        }
         navigation.addSection(rules, SettingsCatalog.Category.COMMON, "颜色规则");
 
         LinearLayout scope = card("编辑区域");
-        Spinner spinner = new Spinner(this, Spinner.MODE_DIALOG);
+        Spinner spinner = SettingsStyleHelper.choice(this);
         // Scopes 0/1/2 keep their historical meaning; every further entry is one extra screen,
         // whose own settings live in its own store (slot = scope - 1).
         List<String> labelList = new ArrayList<>();
@@ -119,9 +101,9 @@ public final class ColorSettingsActivity extends AppCompatActivity implements Di
             }
             @Override public void onNothingSelected(AdapterView<?> parent) { }
         });
-        scope.addView(spinner, new LinearLayout.LayoutParams(-1, dp(52)));
+        scope.addView(spinner, new LinearLayout.LayoutParams(-1, -2));
         TextView note = text("选择“自动”会继续使用当前歌词样式的默认配色。", 12,
-                0xFF8392A8, false);
+                0xFFB2B4BF, false);
         note.setPadding(0, dp(6), 0, 0);
         scope.addView(note);
         navigation.addSection(scope, SettingsCatalog.Category.COMMON, "编辑区域");
@@ -152,7 +134,6 @@ public final class ColorSettingsActivity extends AppCompatActivity implements Di
     }
 
     private void buildColorSections() {
-        rebuildPreview();
         colorHost = colorSection("歌词配色", SettingsCatalog.Category.COLOR_LYRICS);
         if (selectedScope == 2) addStatusColors(colorHost);
         else addDisplayColors(colorHost, selectedScope != 0);
@@ -173,7 +154,7 @@ public final class ColorSettingsActivity extends AppCompatActivity implements Di
         addLyricColorMode(parent, secondary, true);
         addLyricColorMode(parent, secondary, false);
         parent.addView(text("跟随封面复用缓存取色；已唱用当前色、未唱用非当前色，并自动加对比描边。无封面沿用固定配色。",
-                12, 0xFF8392A8, false));
+                12, 0xFFB2B4BF, false));
         addColor(parent, "歌词颜色", AppPreferences.KEY_LYRIC_COLOR, "自动时由当前歌词样式决定。",
                 AppPreferences.lyricColor(this, secondary), 0xFFFFCA66,
                 color -> AppPreferences.setLyricColor(this, secondary, color));
@@ -188,7 +169,7 @@ public final class ColorSettingsActivity extends AppCompatActivity implements Di
                 AppPreferences.currentLyricOpacity(this, secondary),
                 value -> AppPreferences.setCurrentLyricOpacity(this, secondary, value));
         TextView opacityNote = text("与颜色自带的不透明度相乘；上一句 / 下一句的不透明度在“显示设置”里分开调整。",
-                12, 0xFF8392A8, false);
+                12, 0xFFB2B4BF, false);
         opacityNote.setPadding(0, 0, 0, dp(6));
         parent.addView(opacityNote);
         LinearLayout outlines = colorSection("文字描边", SettingsCatalog.Category.COLOR_OUTLINE);
@@ -221,16 +202,16 @@ public final class ColorSettingsActivity extends AppCompatActivity implements Di
         addMetadataColor(parent, secondary, "歌手颜色", AppPreferences.KEY_ARTIST_COLOR,
                 AppPreferences.artistColor(this, secondary), 0xFFB8C5D8);
         addMetadataColor(parent, secondary, "播放器名称颜色", AppPreferences.KEY_PLAYER_COLOR,
-                AppPreferences.playerColor(this, secondary), 0xFF6EE7F2);
+                AppPreferences.playerColor(this, secondary), 0xFF74B9FF);
         addMetadataColor(parent, secondary, "歌词来源颜色", AppPreferences.KEY_LYRIC_SOURCE_COLOR,
                 AppPreferences.lyricSourceColor(this, secondary), 0xFFFFCA66);
         // 经典样式的状态行（播放器 / 播放中 / 歌词来源）原来写死青色与灰蓝（issue #196）。
         addMetadataColor(parent, secondary, "经典状态行颜色（播放中）",
                 AppPreferences.KEY_CLASSIC_STATUS_PLAYING_COLOR,
-                AppPreferences.classicStatusPlayingColor(this, secondary), 0xFF6EE7F2);
+                AppPreferences.classicStatusPlayingColor(this, secondary), 0xFF74B9FF);
         addMetadataColor(parent, secondary, "经典状态行颜色（暂停）",
                 AppPreferences.KEY_CLASSIC_STATUS_PAUSED_COLOR,
-                AppPreferences.classicStatusPausedColor(this, secondary), 0xFF8392A8);
+                AppPreferences.classicStatusPausedColor(this, secondary), 0xFFB2B4BF);
         parent = colorSection("背景与频谱配色", SettingsCatalog.Category.COLOR_BACKGROUND);
         addColor(parent, "白天歌词背景颜色", AppPreferences.KEY_BACKGROUND_LIGHT_COLOR, "自动时使用当前样式背景。",
                 AppPreferences.backgroundLightColor(this, secondary), 0xFFF3F7FC,
@@ -250,7 +231,7 @@ public final class ColorSettingsActivity extends AppCompatActivity implements Di
         TextView label = text((current ? "当前" : "非当前") + "歌词配色来源", 14, 0xFFD7E1EE, true);
         label.setPadding(0, 0, 0, dp(4));
         parent.addView(label);
-        Spinner spinner = new Spinner(this, Spinner.MODE_DIALOG);
+        Spinner spinner = SettingsStyleHelper.choice(this);
         spinner.setAdapter(new ThemedSpinnerAdapter<>(this,
                 new String[]{"自动 / 自定义（使用下方颜色）", "跟随歌曲封面", "每首歌随机", "封面优先，无封面时随机"}));
         String[] modes = {"fixed", "artwork", "random", "artwork_random"};
@@ -271,9 +252,9 @@ public final class ColorSettingsActivity extends AppCompatActivity implements Di
             }
             @Override public void onNothingSelected(AdapterView<?> owner) { }
         });
-        parent.addView(spinner, new LinearLayout.LayoutParams(-1, dp(52)));
+        parent.addView(spinner, new LinearLayout.LayoutParams(-1, -2));
         parent.addView(text("随机颜色按歌曲保持，同一屏的当前 / 非当前句共用色相，按面板基础背景调整明暗。复杂壁纸建议保留描边。",
-                12, 0xFF8392A8, false));
+                12, 0xFFB2B4BF, false));
     }
 
     private void addStatusColors(LinearLayout parent) {
@@ -339,10 +320,9 @@ public final class ColorSettingsActivity extends AppCompatActivity implements Di
         LinearLayout heading = new LinearLayout(this);
         heading.setGravity(Gravity.CENTER_VERTICAL);
         TextView label = text(title, 14, 0xFFD7E1EE, true);
-        TextView amount = text(initial + "%", 13, 0xFF6EE7F2, true);
+        TextView amount = text(initial + "%", 13, 0xFF74B9FF, true);
         heading.addView(label, new LinearLayout.LayoutParams(0, -2, 1f));
         heading.addView(amount);
-        navigation.value(amount);
         label.setPadding(0, dp(12), 0, 0);
         parent.addView(heading);
         android.widget.SeekBar seek = new android.widget.SeekBar(this);
@@ -383,9 +363,12 @@ public final class ColorSettingsActivity extends AppCompatActivity implements Di
         grid.setOrientation(LinearLayout.VERTICAL);
         grid.setPadding(0, dp(8), 0, 0);
         ColorPaletteControls.Scheme[] schemes = ColorPaletteControls.schemes();
+        float textScale = getResources().getConfiguration().fontScale * AppPreferences.settingsUiScale(this) / 100f;
+        int columns = textScale > 1.5f ? 2
+                : textScale > 1.1f || getResources().getConfiguration().screenWidthDp < 348 ? 3 : 5;
         LinearLayout row = null;
         for (int index = 0; index < schemes.length; index++) {
-            if (index % 3 == 0) {
+            if (index % columns == 0) {
                 row = new LinearLayout(this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 if (index > 0) row.setPadding(0, dp(10), 0, 0);
@@ -399,22 +382,18 @@ public final class ColorSettingsActivity extends AppCompatActivity implements Di
         LinearLayout footer = new LinearLayout(this);
         footer.setGravity(Gravity.CENTER_VERTICAL);
         footer.setPadding(0, dp(10), 0, 0);
-        String statusText;
-        if (applied != null) statusText = "当前：" + applied.name;
-        else if (stored.isEmpty()) statusText = "当前：跟随样式默认配色";
-        else statusText = "当前：自定义配色（未套用预设）";
-        footer.addView(text(statusText, 12, 0xFF6EE7F2, true),
+        String statusText = applied != null ? "已选用" + applied.name
+                : stored.isEmpty() ? "跟随样式配色" : "自定义配色";
+        footer.addView(text(statusText, 14, SettingsStyleHelper.COLOR_TEXT_PRIMARY, false),
                 new LinearLayout.LayoutParams(0, -2, 1f));
         com.google.android.material.button.MaterialButton restore =
-                new com.google.android.material.button.MaterialButton(this);
-        restore.setText("恢复跟随样式");
-        restore.setTextSize(12f);
-        restore.setAllCaps(false);
+                SettingsStyleHelper.button(this, "恢复默认配色", false);
+        restore.setTextSize(13f);
         restore.setOnClickListener(v -> resetPresetColors(secondary));
-        footer.addView(restore, new LinearLayout.LayoutParams(-2, dp(44)));
+        footer.addView(restore, new LinearLayout.LayoutParams(-2, -2));
         section.addView(footer);
-        TextView note = text("点按色球会把当前句 / 非当前句 / 描边 / 背景 / 律动颜色一起写成该方案的初值，"
-                + "之后仍可逐项微调；只影响本屏 · 当前样式。", 12, 0xFF8392A8, false);
+        TextView note = SettingsStyleHelper.createHelpText(this,
+                "选用预设会替换本屏当前样式的歌词、描边、背景和频谱配色。");
         note.setPadding(0, dp(6), 0, 0);
         section.addView(note);
         navigation.addSection(section, SettingsCatalog.Category.COMMON, "预设配色方案");
@@ -431,12 +410,15 @@ public final class ColorSettingsActivity extends AppCompatActivity implements Di
         GradientDrawable gradient = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
                 new int[]{scheme.current, scheme.inactive});
         gradient.setShape(GradientDrawable.OVAL);
-        gradient.setStroke(dp(selected ? 3 : 1), selected ? 0xFF6EE7F2 : 0xFF3A5470);
+        gradient.setStroke(dp(selected ? 3 : 1), selected ? 0xFF74B9FF : 0xFF3A5470);
         ball.setBackground(gradient);
-        cell.addView(ball, new LinearLayout.LayoutParams(dp(58), dp(58)));
-        TextView name = text(scheme.name, 12, selected ? 0xFF6EE7F2 : 0xFFD7E1EE, selected);
+        cell.addView(ball, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        TextView name = text(scheme.name, 12, selected ? 0xFF74B9FF : 0xFFD7E1EE, selected);
+        name.setGravity(Gravity.CENTER);
         name.setPadding(0, dp(6), 0, 0);
         cell.addView(name);
+        SettingsStyleHelper.touch(cell, 10);
+        cell.setSelected(selected);
         cell.setContentDescription(scheme.name);
         cell.setOnClickListener(v -> applyPreset(scheme, secondary));
         return cell;
@@ -504,36 +486,14 @@ public final class ColorSettingsActivity extends AppCompatActivity implements Di
      * 页内实时预览（issue #24）：按当前编辑的区域（主屏 / 副屏 / 顶部歌词条 / 某块附加屏）建一个
      * 小尺寸 LyricsPanelView，改颜色时 {@link #changed()} 会让它重新读一遍样式。
      */
-    private void rebuildPreview() {
-        if (previewHost == null) return;
-        previewHost.removeAllViews();
-        colorPreview = selectedScope == 2
-                ? new LyricsPanelView(this, false, false, true)
-                : new LyricsPanelView(this, displaySlot > DisplaySlotRegistry.MAIN_SLOT);
-        previewHost.addView(colorPreview, new LinearLayout.LayoutParams(-1, dp(140)));
-    }
-
     private MaterialSwitch toggle(String title, boolean checked) {
-        MaterialSwitch toggle = new MaterialSwitch(this);
-        toggle.setText(title);
-        toggle.setTextColor(0xFFF1F5FA);
-        toggle.setTextSize(14f);
-        toggle.setGravity(Gravity.CENTER_VERTICAL);
-        toggle.setPadding(0, dp(8), 0, dp(8));
+        MaterialSwitch toggle = SettingsStyleHelper.toggle(this, title, "");
         toggle.setChecked(checked);
         return toggle;
     }
 
     private LinearLayout card(String title) {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(15), dp(14), dp(15), dp(15));
-        MaterialShapeDrawable surface = new MaterialShapeDrawable();
-        surface.setFillColor(android.content.res.ColorStateList.valueOf(SettingsStyleHelper.COLOR_CARD_BG));
-        surface.setCornerSize(dp(20));
-        card.setBackground(surface);
-        card.addView(text(title, 13, 0xFF6EE7F2, true));
-        return card;
+        return SettingsStyleHelper.createCard(this, title);
     }
 
     private TextView text(String value, int sp, int color, boolean bold) {

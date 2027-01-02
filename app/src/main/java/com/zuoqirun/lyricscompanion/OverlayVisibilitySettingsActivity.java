@@ -12,7 +12,6 @@ import android.text.InputType;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
-import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ProgressBar;
@@ -20,17 +19,13 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import androidx.appcompat.app.AppCompatActivity;
-
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.materialswitch.MaterialSwitch;
-import com.google.android.material.shape.MaterialShapeDrawable;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -40,7 +35,10 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 @SuppressLint("SetTextI18n")
-public final class OverlayVisibilitySettingsActivity extends AppCompatActivity {
+public final class OverlayVisibilitySettingsActivity extends SettingsActivity {
+    static final String EXTRA_PLAYERS = "player_priority";
+    private LinearLayout pauseDelay, missingDelay;
+    private MaterialSwitch mainWhitelist, secondaryWhitelist;
     private static final ExecutorService APP_LIST_EXECUTOR = Executors.newSingleThreadExecutor();
     /** 应用选择器的两种用途：隐藏规则名单，与忽略元数据的名单（issue #35）。 */
     private static final int PICK_HIDDEN_APPS = 0;
@@ -56,8 +54,8 @@ public final class OverlayVisibilitySettingsActivity extends AppCompatActivity {
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         if (Build.VERSION.SDK_INT >= 21) {
-            getWindow().setStatusBarColor(0xFF07111F);
-            getWindow().setNavigationBarColor(0xFF07111F);
+            getWindow().setStatusBarColor(0xFF101114);
+            getWindow().setNavigationBarColor(0xFF101114);
         }
 
         ScrollView scroll = new ScrollView(this);
@@ -69,20 +67,31 @@ public final class OverlayVisibilitySettingsActivity extends AppCompatActivity {
         scroll.addView(root, new ScrollView.LayoutParams(-1, -2));
 
         MaterialToolbar toolbar = new MaterialToolbar(this);
-        toolbar.setTitle("悬浮窗隐藏规则");
-        toolbar.setSubtitle("规则命中时隐藏，条件解除后自动恢复");
+        boolean players = getIntent().getBooleanExtra(EXTRA_PLAYERS, false);
+        toolbar.setTitle(players ? "播放器优先级" : "悬浮窗隐藏规则");
         toolbar.setTitleTextColor(Color.WHITE);
         toolbar.setSubtitleTextColor(0xFFA9B6C8);
-        toolbar.setNavigationIcon(android.R.drawable.ic_menu_close_clear_cancel);
+        toolbar.setNavigationIcon(new SettingsIcon(SettingsIcon.Symbol.BACK, SettingsStyleHelper.COLOR_VALUE, dp(24)));
+        toolbar.setNavigationContentDescription("返回");
         toolbar.setNavigationOnClickListener(v -> finish());
         root.addView(toolbar, new LinearLayout.LayoutParams(-1, dp(76)));
 
+        if (players) buildPlayers(root);
+        else buildVisibility(root);
+        setContentView(scroll);
+        CustomFontStore.applyToViewTree(this, scroll);
+        refreshHiddenAppsSummary();
+        refreshIgnoredAppsSummary();
+    }
+
+    private void buildVisibility(LinearLayout root) {
         LinearLayout rules = card("自动隐藏");
         addRuleToggle(rules, "暂停或停止播放后隐藏",
                 "恢复播放时自动显示已启用的主屏悬浮窗和副屏歌词",
                 AppPreferences.KEY_HIDE_OVERLAYS_WHEN_NOT_PLAYING,
                 AppPreferences.hideOverlaysWhenNotPlaying(this), false);
-        addPauseGraceRow(rules);
+        pauseDelay = cardBody(rules);
+        addPauseGraceRow(pauseDelay);
         addRuleToggle(rules, "进入当前播放器后隐藏",
                 "离开当前媒体会话所属的播放器后自动恢复",
                 AppPreferences.KEY_HIDE_OVERLAYS_IN_PLAYER,
@@ -96,16 +105,17 @@ public final class OverlayVisibilitySettingsActivity extends AppCompatActivity {
                 AppPreferences.hideWhenNoLyrics(this, true));
         rules.addView(text("只想隐藏或修改占位文字？请在对应屏幕的外观编辑器中搜索「占位」或「留白」。",
                 12, 0xFF93A4B9, false));
-        addGraceRow(rules);
+        missingDelay = cardBody(rules);
+        addGraceRow(missingDelay);
         addCard(root, rules);
 
-        LinearLayout appRules = card("指定应用（黑名单 / 白名单）");
+        LinearLayout appRules = card("按前台应用显示");
         addTargetToggle(appRules, "主屏启用这条规则", AppPreferences.KEY_HIDE_SELECTED_APPS_ON_MAIN,
                 AppPreferences.hideSelectedAppsOnMain(this));
-        addModeToggle(appRules, "主屏改为白名单：只在名单内的应用里显示", false);
+        mainWhitelist = addModeToggle(appRules, "主屏只在所选应用内显示", false);
         addTargetToggle(appRules, "副屏启用这条规则", AppPreferences.KEY_HIDE_SELECTED_APPS_ON_SECONDARY,
                 AppPreferences.hideSelectedAppsOnSecondary(this));
-        addModeToggle(appRules, "副屏改为白名单：只在名单内的应用里显示", true);
+        secondaryWhitelist = addModeToggle(appRules, "副屏只在所选应用内显示", true);
         hiddenAppsSummary = text("", 13, 0xFFD8E1EE, false);
         hiddenAppsSummary.setPadding(0, dp(10), 0, dp(10));
         hiddenAppsSummary.setLineSpacing(0f, 1.2f);
@@ -113,14 +123,13 @@ public final class OverlayVisibilitySettingsActivity extends AppCompatActivity {
         MaterialButton chooseApps = button("选择应用");
         chooseApps.setOnClickListener(v -> showAppPicker(PICK_HIDDEN_APPS));
         appRules.addView(chooseApps, new LinearLayout.LayoutParams(-1, dp(48)));
-        MaterialButton desktopOnly = button("只在桌面显示（白名单里只放桌面）");
+        MaterialButton desktopOnly = button("只在桌面显示");
         desktopOnly.setOnClickListener(v -> applyDesktopOnlyRule());
         LinearLayout.LayoutParams desktopParams = new LinearLayout.LayoutParams(-1, dp(48));
         desktopParams.topMargin = dp(8);
         appRules.addView(desktopOnly, desktopParams);
-        TextView appRuleNote = text("黑名单：名单内隐藏。白名单：只在名单内显示，识别不到前台应用时也隐藏。"
-                + "两者都依赖「使用情况访问」权限，未授权时白名单不生效。", 12,
-                0xFF8392A8, false);
+        TextView appRuleNote = text("主副屏共用一份名单。默认在名单内隐藏，开启「只在所选应用内显示」后，离开名单就隐藏。需要使用情况访问权限。", 13,
+                SettingsStyleHelper.COLOR_TEXT_SECONDARY, false);
         appRuleNote.setPadding(0, dp(8), 0, 0);
         appRuleNote.setLineSpacing(0f, 1.2f);
         appRules.addView(appRuleNote);
@@ -131,7 +140,27 @@ public final class OverlayVisibilitySettingsActivity extends AppCompatActivity {
         appRules.addView(foregroundStatus);
         addCard(root, appRules);
 
-        LinearLayout ignored = card("忽略这些应用的媒体元数据");
+        refreshDependencies();
+    }
+
+    private LinearLayout cardBody(LinearLayout parent) {
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        parent.addView(body);
+        return body;
+    }
+
+    private void refreshDependencies() {
+        if (pauseDelay == null) return;
+        pauseDelay.setVisibility(AppPreferences.hideOverlaysWhenNotPlaying(this) ? View.VISIBLE : View.GONE);
+        missingDelay.setVisibility(AppPreferences.hideWhenNoLyrics(this, false)
+                || AppPreferences.hideWhenNoLyrics(this, true) ? View.VISIBLE : View.GONE);
+        mainWhitelist.setVisibility(AppPreferences.hideSelectedAppsOnMain(this) ? View.VISIBLE : View.GONE);
+        secondaryWhitelist.setVisibility(AppPreferences.hideSelectedAppsOnSecondary(this) ? View.VISIBLE : View.GONE);
+    }
+
+    private void buildPlayers(LinearLayout root) {
+        LinearLayout ignored = card("忽略播放器");
         ignoredAppsSummary = text("", 13, 0xFFD8E1EE, false);
         ignoredAppsSummary.setPadding(0, dp(10), 0, dp(10));
         ignoredAppsSummary.setLineSpacing(0f, 1.2f);
@@ -151,13 +180,8 @@ public final class OverlayVisibilitySettingsActivity extends AppCompatActivity {
         ignoredNote.setLineSpacing(0f, 1.2f);
         ignored.addView(ignoredNote);
         // 东风车机的常驻会话会把活跃位按死，酷我之类的播放器出不来的话用这个开关（issue #75）。
-        MaterialSwitch dftcPriority = new MaterialSwitch(this);
-        dftcPriority.setText("东风播放器会话始终优先\n关闭时：它长时间没有换歌 / 状态变化就让位给正在播放的其它播放器");
-        dftcPriority.setTextColor(0xFFF3F7FC);
-        dftcPriority.setTextSize(14f);
-        dftcPriority.setGravity(Gravity.CENTER_VERTICAL);
-        dftcPriority.setPadding(0, dp(14), 0, dp(4));
-        dftcPriority.setLineSpacing(0f, 1.15f);
+        MaterialSwitch dftcPriority = SettingsStyleHelper.toggle(this, "始终优先东风播放器",
+                "关闭后，东风播放器长时间没有变化时会让位给正在播放的应用");
         dftcPriority.setChecked(AppPreferences.dftcAlwaysPreferred(this));
         dftcPriority.setOnCheckedChangeListener((button, checked) -> {
             AppPreferences.get(this).edit()
@@ -167,10 +191,6 @@ public final class OverlayVisibilitySettingsActivity extends AppCompatActivity {
         ignored.addView(dftcPriority);
         addCard(root, ignored);
 
-        setContentView(scroll);
-        CustomFontStore.applyToViewTree(this, scroll);
-        refreshHiddenAppsSummary();
-        refreshIgnoredAppsSummary();
     }
 
     @Override protected void onResume() {
@@ -190,17 +210,12 @@ public final class OverlayVisibilitySettingsActivity extends AppCompatActivity {
 
     private void addRuleToggle(LinearLayout parent, String title, String subtitle, String key,
                                boolean initial, boolean needsUsageAccess) {
-        MaterialSwitch toggle = new MaterialSwitch(this);
-        toggle.setText(title + "\n" + subtitle);
-        toggle.setTextColor(0xFFF3F7FC);
-        toggle.setTextSize(14f);
-        toggle.setGravity(Gravity.CENTER_VERTICAL);
-        toggle.setPadding(0, dp(12), 0, dp(6));
-        toggle.setLineSpacing(0f, 1.15f);
+        MaterialSwitch toggle = SettingsStyleHelper.toggle(this, title, subtitle);
         toggle.setChecked(initial);
         toggle.setOnCheckedChangeListener((button, checked) -> {
             AppPreferences.get(this).edit().putBoolean(key, checked).apply();
             AppPreferences.changed(this);
+            refreshDependencies();
             if (checked && needsUsageAccess && !ForegroundAppDetector.hasUsageAccess(this)) {
                 SafeToast.show(this, "请在设置页“使用权限”中授权使用情况访问",
                         Toast.LENGTH_LONG);
@@ -216,11 +231,7 @@ public final class OverlayVisibilitySettingsActivity extends AppCompatActivity {
     /** 按屏开关（issue #67 的无歌词隐藏也用它）：写这一屏的 slot 文件，主 / 副屏各一份。 */
     private void addTargetToggle(LinearLayout parent, String title, String key, boolean secondary,
                                  boolean initial) {
-        MaterialSwitch toggle = new MaterialSwitch(this);
-        toggle.setText(title);
-        toggle.setTextColor(0xFFF3F7FC);
-        toggle.setTextSize(14f);
-        toggle.setPadding(0, dp(8), 0, 0);
+        MaterialSwitch toggle = SettingsStyleHelper.toggle(this, title, "");
         toggle.setChecked(initial);
         toggle.setOnCheckedChangeListener((button, checked) -> {
             if (secondary || isPerScreenKey(key)) {
@@ -229,6 +240,7 @@ public final class OverlayVisibilitySettingsActivity extends AppCompatActivity {
                 AppPreferences.get(this).edit().putBoolean(key, checked).apply();
             }
             AppPreferences.changed(this);
+            refreshDependencies();
             refreshHiddenAppsSummary();
         });
         parent.addView(toggle);
@@ -246,7 +258,7 @@ public final class OverlayVisibilitySettingsActivity extends AppCompatActivity {
         label.setPadding(0, dp(12), 0, dp(2));
         parent.addView(label);
         int seconds = AppPreferences.noLyricGraceMs(this, false) / 1_000;
-        TextView value = text(seconds + " 秒", 13, 0xFF6EE7F2, true);
+        TextView value = text(seconds + " 秒", 13, 0xFF74B9FF, true);
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.addView(text("切歌匹配期间不会闪", 13, 0xFF93A4B9, true),
@@ -257,8 +269,8 @@ public final class OverlayVisibilitySettingsActivity extends AppCompatActivity {
         seek.setMax(NoLyricVisibilityRules.MAX_GRACE_MS / 1_000);
         seek.setProgress(seconds);
         if (android.os.Build.VERSION.SDK_INT >= 21) {
-            seek.setProgressTintList(android.content.res.ColorStateList.valueOf(0xFF6EE7F2));
-            seek.setThumbTintList(android.content.res.ColorStateList.valueOf(0xFF6EE7F2));
+            seek.setProgressTintList(android.content.res.ColorStateList.valueOf(0xFF74B9FF));
+            seek.setThumbTintList(android.content.res.ColorStateList.valueOf(0xFF74B9FF));
         }
         seek.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(android.widget.SeekBar bar, int progress,
@@ -274,7 +286,7 @@ public final class OverlayVisibilitySettingsActivity extends AppCompatActivity {
             @Override public void onStartTrackingTouch(android.widget.SeekBar bar) { }
             @Override public void onStopTrackingTouch(android.widget.SeekBar bar) { }
         });
-        parent.addView(seek, new LinearLayout.LayoutParams(-1, dp(38)));
+        parent.addView(seek, new LinearLayout.LayoutParams(-1, dp(48)));
     }
 
     private void addPauseGraceRow(LinearLayout parent) {
@@ -296,16 +308,12 @@ public final class OverlayVisibilitySettingsActivity extends AppCompatActivity {
             @Override public void onStartTrackingTouch(android.widget.SeekBar bar) { }
             @Override public void onStopTrackingTouch(android.widget.SeekBar bar) { }
         });
-        parent.addView(seek, new LinearLayout.LayoutParams(-1, dp(38)));
+        parent.addView(seek, new LinearLayout.LayoutParams(-1, dp(48)));
     }
 
     /** 某一屏的规则方向：黑名单（名单内隐藏）或白名单（只在名单内显示，issue #43）。 */
-    private void addModeToggle(LinearLayout parent, String title, boolean secondary) {
-        MaterialSwitch toggle = new MaterialSwitch(this);
-        toggle.setText(title);
-        toggle.setTextColor(0xFFF3F7FC);
-        toggle.setTextSize(14f);
-        toggle.setPadding(0, dp(6), 0, 0);
+    private MaterialSwitch addModeToggle(LinearLayout parent, String title, boolean secondary) {
+        MaterialSwitch toggle = SettingsStyleHelper.toggle(this, title, "");
         toggle.setChecked(AppPreferences.appRuleWhitelist(this, secondary));
         toggle.setOnCheckedChangeListener((button, checked) -> {
             if (checked == AppPreferences.appRuleWhitelist(this, secondary)) return;
@@ -336,6 +344,7 @@ public final class OverlayVisibilitySettingsActivity extends AppCompatActivity {
                     .show();
         });
         parent.addView(toggle);
+        return toggle;
     }
 
     /**
@@ -466,7 +475,7 @@ public final class OverlayVisibilitySettingsActivity extends AppCompatActivity {
         input.setHint("搜索应用名称或包名");
         input.setBoxBackgroundMode(TextInputLayout.BOX_BACKGROUND_OUTLINE);
         input.setBoxBackgroundColor(0xFF17263A);
-        input.setBoxStrokeColor(0xFF6EE7F2);
+        input.setBoxStrokeColor(0xFF74B9FF);
         input.setHintTextColor(ColorStateList.valueOf(0xFFA9B6C8));
         TextInputEditText editor = new TextInputEditText(this);
         editor.setSingleLine(true);
@@ -576,15 +585,7 @@ public final class OverlayVisibilitySettingsActivity extends AppCompatActivity {
     }
 
     private LinearLayout card(String title) {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(15), dp(14), dp(15), dp(15));
-        MaterialShapeDrawable surface = new MaterialShapeDrawable();
-        surface.setFillColor(ColorStateList.valueOf(SettingsStyleHelper.COLOR_CARD_BG));
-        surface.setCornerSize(dp(20));
-        card.setBackground(surface);
-        card.addView(text(title, 13, 0xFF6EE7F2, true));
-        return card;
+        return SettingsStyleHelper.createCard(this, title);
     }
 
     private void addCard(LinearLayout root, LinearLayout card) {
@@ -594,14 +595,7 @@ public final class OverlayVisibilitySettingsActivity extends AppCompatActivity {
     }
 
     private MaterialButton button(String value) {
-        MaterialButton button = new MaterialButton(this);
-        button.setText(value);
-        button.setTextSize(13f);
-        button.setTextColor(0xFFF1F5FA);
-        button.setAllCaps(false);
-        button.setCornerRadius(dp(15));
-        button.setBackgroundTintList(ColorStateList.valueOf(0xFF25364D));
-        return button;
+        return SettingsStyleHelper.button(this, value, false);
     }
 
     private TextView text(String value, int sp, int color, boolean bold) {

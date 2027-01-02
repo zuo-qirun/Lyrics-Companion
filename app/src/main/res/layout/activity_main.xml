@@ -2,7 +2,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#07111F"
+    android:background="#101114"
     android:orientation="vertical">
 
     <ScrollView
@@ -22,21 +22,6 @@
             android:paddingEnd="20dp"
             android:paddingBottom="18dp">
 
-            <com.google.android.material.appbar.MaterialToolbar
-                android:id="@+id/main_toolbar"
-                android:layout_width="match_parent"
-                android:layout_height="64dp"
-                android:background="@android:color/transparent" />
-
-            <TextView
-                android:id="@+id/main_eyebrow"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="LYRICS · COMPANION"
-                android:textColor="#6EE7F2"
-                android:textSize="11sp"
-                android:textStyle="bold" />
-
             <TextView
                 android:id="@+id/main_section_heading"
                 android:layout_width="match_parent"
@@ -44,15 +29,8 @@
                 android:paddingTop="5dp"
                 android:paddingBottom="3dp"
                 android:textColor="#FFFFFF"
-                android:textSize="25sp"
+                android:textSize="30sp"
                 android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/main_section_description"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:textColor="#A9B6C8"
-                android:textSize="13sp" />
 
             <LinearLayout
                 android:id="@+id/main_page_host"
@@ -66,8 +44,8 @@
         android:id="@+id/main_navigation"
         android:layout_width="match_parent"
         android:layout_height="72dp"
-        android:background="#0B1829"
-        android:elevation="10dp"
+        android:background="#191A1E"
+        android:elevation="0dp"
         android:gravity="center"
         android:orientation="horizontal"
         android:padding="8dp">

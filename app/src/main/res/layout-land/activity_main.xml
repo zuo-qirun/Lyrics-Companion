@@ -2,27 +2,18 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#07111F"
+    android:background="#101114"
     android:orientation="horizontal">
 
     <LinearLayout
         android:id="@+id/main_navigation"
         android:layout_width="104dp"
         android:layout_height="match_parent"
-        android:background="#0B1829"
-        android:elevation="10dp"
-        android:gravity="center_horizontal"
+        android:background="#191A1E"
+        android:elevation="0dp"
+        android:gravity="center"
         android:orientation="vertical"
         android:padding="10dp">
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="52dp"
-            android:gravity="center"
-            android:text="♪"
-            android:textColor="#6EE7F2"
-            android:textSize="25sp"
-            android:textStyle="bold" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/nav_home"
@@ -82,21 +73,6 @@
             android:paddingEnd="20dp"
             android:paddingBottom="26dp">
 
-            <com.google.android.material.appbar.MaterialToolbar
-                android:id="@+id/main_toolbar"
-                android:layout_width="match_parent"
-                android:layout_height="64dp"
-                android:background="@android:color/transparent" />
-
-            <TextView
-                android:id="@+id/main_eyebrow"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="LYRICS · COMPANION"
-                android:textColor="#6EE7F2"
-                android:textSize="11sp"
-                android:textStyle="bold" />
-
             <TextView
                 android:id="@+id/main_section_heading"
                 android:layout_width="match_parent"
@@ -106,13 +82,6 @@
                 android:textColor="#FFFFFF"
                 android:textSize="27sp"
                 android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/main_section_description"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:textColor="#A9B6C8"
-                android:textSize="13sp" />
 
             <LinearLayout
                 android:id="@+id/main_page_host"

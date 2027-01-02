@@ -6,9 +6,9 @@ import java.util.Locale;
 final class SettingsCatalog {
     static final String TRACK_OFFSET = "current_track_offset";
     enum Category {
-        COMMON("常用调整"), TEXT("文字与排版"), BACKGROUND("背景与封面"),
-        COLORS("颜色与描边"), EFFECTS("动效与频谱"), INTERACTION("位置与交互"),
-        MAINTENANCE("歌词校正与维护"), COLOR_LYRICS("歌词配色"),
+        COMMON("常用"), TEXT("文字"), BACKGROUND("背景与封面"),
+        COLORS("颜色与描边"), EFFECTS("动效"), SPECTRUM("频谱"), INTERACTION("位置与交互"),
+        PLAYBACK("播放按钮"), PLACEHOLDERS("占位文字"), MAINTENANCE("时间校正"), COLOR_LYRICS("歌词配色"),
         COLOR_OUTLINE("文字描边"), COLOR_THEME("日夜配色"),
         COLOR_METADATA("歌名与状态配色"), COLOR_BACKGROUND("背景与频谱配色");
 
@@ -18,6 +18,7 @@ final class SettingsCatalog {
 
     interface Values {
         boolean enabled(String key);
+        default boolean secondary() { return false; }
         String choice(String key);
     }
 
@@ -54,6 +55,9 @@ final class SettingsCatalog {
     }
 
     static String unsupportedReason(String key, String style) {
+        if ((AppPreferences.KEY_COVER_ROTATION.equals(key)
+                || AppPreferences.KEY_COVER_ROTATION_PERIOD_SECONDS.equals(key))
+                && !oneOf(style, "amll", "compact", "refined")) return "此样式不支持旋转封面";
         if (key.startsWith("folia_") && !StyleSettingCapabilities.supportsFoliaParameter(style, key)) {
             return "仅 folia 样式支持";
         }
@@ -101,13 +105,47 @@ final class SettingsCatalog {
     }
 
     private static String dependencyReason(String key, String style, Values values) {
-        if ((AppPreferences.KEY_SPECTRUM_STYLE.equals(key)
-                || AppPreferences.KEY_SPECTRUM_COLOR_MODE.equals(key)
-                || AppPreferences.KEY_SPECTRUM_BANDS.equals(key)
-                || AppPreferences.KEY_SPECTRUM_BAR_WIDTH.equals(key)
-                || AppPreferences.KEY_SPECTRUM_HEIGHT_PERCENT.equals(key)
-                || AppPreferences.KEY_SPECTRUM_GAP_DP.equals(key))
-                && !values.enabled(AppPreferences.KEY_SPECTRUM_ENABLED)) return "开启律动与频谱后可调整";
+        if (oneOf(key, "label_matching", AppPreferences.KEY_MATCHING_ANIMATION)
+                && values.enabled(AppPreferences.KEY_HIDE_MATCHING_PLACEHOLDER)) {
+            return "关闭匹配期间留白后可调整";
+        }
+        if ("label_missing".equals(key) && values.enabled(AppPreferences.KEY_HIDE_NO_LYRIC_PLACEHOLDER)) {
+            return "关闭无歌词时留白后可调整";
+        }
+        if (values.secondary() && oneOf(key, AppPreferences.KEY_SHOW_PREVIOUS_BUTTON,
+                AppPreferences.KEY_SHOW_PLAY_PAUSE_BUTTON, AppPreferences.KEY_SHOW_NEXT_BUTTON,
+                AppPreferences.KEY_PLAYBACK_CONTROL_X, AppPreferences.KEY_PLAYBACK_CONTROL_Y,
+                AppPreferences.KEY_ISLAND_CONTROLS)
+                && !values.enabled(AppPreferences.KEY_SECONDARY_PLAYBACK_CONTROLS)) return "开启这块屏幕的播放按钮后可调整";
+        if (AppPreferences.KEY_REFINED_ROTATE_CURVATURE.equals(key)
+                && !values.enabled(AppPreferences.KEY_REFINED_LYRIC_ROTATE)) return "开启歌词旋转后可调整";
+        if (oneOf(key, ArtistPortraitRepository.INTERVAL, ArtistPortraitRepository.FIT)
+                && !"portrait".equals(values.choice(ArtistPortraitRepository.SOURCE))) {
+            return "封面来源选为歌手写真后可调整";
+        }
+        if (key.startsWith("audio_visual_") && !AudioVisualRenderer.MODE.equals(key)
+                && !oneOf(values.choice(AudioVisualRenderer.MODE), "ribbons", "particles")) {
+            return "开启音频可视化背景后可调整";
+        }
+        if (AppPreferences.KEY_COVER_MISSING_MODE.equals(key) && "island".equals(style)
+                && !values.enabled(AppPreferences.KEY_ISLAND_SHOW_COVER)) return "开启显示封面后可调整";
+        if (oneOf(key, AppPreferences.KEY_ROUND_COVER, AppPreferences.KEY_REFINED_RECTANGLE_COVER,
+                AppPreferences.KEY_COVER_STACKED, AppPreferences.KEY_COVER_MISSING_MODE,
+                AppPreferences.KEY_STYLE_COVER_SIZE, AppPreferences.KEY_COVER_ROTATION,
+                AppPreferences.KEY_COVER_ROTATION_PERIOD_SECONDS)
+                && oneOf(style, "compact", "amll", "pip", "refined", "custom")
+                && !values.enabled(AppPreferences.KEY_SHOW_COVER)) return "开启显示封面后可调整";
+        if (oneOf(key, AppPreferences.KEY_COVER_ROTATION, AppPreferences.KEY_COVER_ROTATION_PERIOD_SECONDS)
+                && ("refined".equals(style) ? values.enabled(AppPreferences.KEY_REFINED_RECTANGLE_COVER)
+                : !values.enabled(AppPreferences.KEY_ROUND_COVER))) return "选择圆形封面后可调整";
+        if (oneOf(key, AppPreferences.KEY_SPECTRUM_HEIGHT_PERCENT, AppPreferences.KEY_SPECTRUM_GAP_DP)
+                && !values.enabled(AppPreferences.KEY_SPECTRUM_ENABLED)) return "开启面板频谱后可调整";
+        if (oneOf(key, AppPreferences.KEY_SPECTRUM_STYLE, AppPreferences.KEY_SPECTRUM_COLOR_MODE,
+                AppPreferences.KEY_SPECTRUM_BANDS, AppPreferences.KEY_SPECTRUM_BAR_WIDTH)
+                && (FoliaModeCatalog.isStyle(style) || !values.enabled(AppPreferences.KEY_SPECTRUM_ENABLED))
+                && (values.secondary() || !values.enabled(AppPreferences.KEY_BOTTOM_SPECTRUM))) {
+            return values.secondary() ? "开启面板频谱后可调整" : "开启面板频谱或底部频谱条后可调整";
+        }
         if (key.startsWith("current_lyric_outline_")
                 && !values.enabled(AppPreferences.KEY_CURRENT_LYRIC_OUTLINE)) return "开启当前歌词描边后可调整";
         if (key.startsWith("inactive_lyric_outline_")
@@ -122,20 +160,24 @@ final class SettingsCatalog {
             }
         }
         if (AppPreferences.KEY_LIVE_LYRIC_ANIMATION_DURATION.equals(key)
-                && !values.enabled(AppPreferences.KEY_LIVE_LYRIC_ANIMATION)) return "开启歌词切句动画后可调整";
+                && !values.enabled(AppPreferences.KEY_LIVE_LYRIC_ANIMATION)) return "开启「切句时淡入并上移」后可调整";
         if (AppPreferences.KEY_OVERLAY_OFFSCREEN_PERCENT.equals(key)
                 && !values.enabled(AppPreferences.KEY_OVERLAY_ALLOW_OFFSCREEN)) return "允许面板移出屏幕边缘后可调整";
         if ((AppPreferences.KEY_PARTICLE_AMOUNT.equals(key) || AppPreferences.KEY_WORD_DISSOLVE.equals(key))
-                && !values.enabled(AppPreferences.KEY_PREVIOUS_LYRIC_PARTICLES)) return "开启本句结束粒子消散后可调整";
+                && !values.enabled(AppPreferences.KEY_PREVIOUS_LYRIC_PARTICLES)) return "开启「换句时让文字化为粒子」后可调整";
         if (AppPreferences.KEY_COVER_ROTATION_PERIOD_SECONDS.equals(key)
-                && !values.enabled(AppPreferences.KEY_COVER_ROTATION)) return "开启圆形封面碟片旋转后可调整";
+                && !values.enabled(AppPreferences.KEY_COVER_ROTATION)) return "开启「播放时旋转圆形封面」后可调整";
         if (AppPreferences.KEY_MATCHING_ANIMATION_DELAY.equals(key)
                 && (!values.enabled(AppPreferences.KEY_MATCHING_ANIMATION)
                 || values.enabled(AppPreferences.KEY_HIDE_MATCHING_PLACEHOLDER))) return "显示匹配动画且未开启留白时可调整";
         if (AppPreferences.KEY_PLAYBACK_FADE_SECONDS.equals(key)
-                && !values.enabled(AppPreferences.KEY_PLAYBACK_FADE)) return "开启播放按钮自动淡化后可调整";
+                && !values.enabled(AppPreferences.KEY_PLAYBACK_FADE)) return "开启「闲置时淡化按钮」后可调整";
         if (AppPreferences.KEY_LYRIC_CACHE_LIMIT_MB.equals(key)
                 && !"capacity".equals(values.choice(AppPreferences.KEY_LYRIC_CACHE_POLICY))) return "选择按容量自动淘汰后可调整";
+        if (AppPreferences.KEY_STYLE_DIM.equals(key)
+                && ArtworkBackgroundMath.MODE_OFF.equals(values.choice(AppPreferences.KEY_STYLE_MASK_MODE))) {
+            return "遮罩方式选为按样式后可调整";
+        }
         if (AppPreferences.KEY_STYLE_BLUR.equals(key)
                 && oneOf(style, "refined", "compact", "folia", "folia_original")
                 && !oneOf(values.choice(AppPreferences.KEY_REFINED_BACKGROUND_TYPE), "fluid", "blur")) {

@@ -6,7 +6,7 @@ final class DisplaySettingsRoute {
         MAIN("main", "主屏悬浮窗", "样式、尺寸、颜色与交互"),
         SECONDARY("secondary", "副屏 / 投屏", "选择屏幕、独立外观与位置"),
         TOP("top", "顶部歌词条", "屏幕顶部的透明歌词叠层"),
-        SPECTRUM("spectrum", "底部频谱", "独立频谱条与音频采样");
+        SPECTRUM("spectrum", "底部频谱", "高度、显示条件与频谱样式");
 
         final String key;
         final String title;

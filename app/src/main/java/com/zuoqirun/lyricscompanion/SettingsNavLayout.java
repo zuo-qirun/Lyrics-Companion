@@ -17,6 +17,11 @@ final class SettingsNavLayout {
 
     private SettingsNavLayout() { }
 
+    static boolean useSplitTopics(int widthDp, float fontScale, int uiScale) {
+        float scale = Math.max(1f, fontScale * uiScale / 100f);
+        return widthDp >= Math.round(610 * scale);
+    }
+
     /** 分类栏是否放到右侧；未知 / 空值一律当作左侧（默认）。 */
     static boolean navOnRight(String preference) {
         return SIDE_RIGHT.equals(preference);

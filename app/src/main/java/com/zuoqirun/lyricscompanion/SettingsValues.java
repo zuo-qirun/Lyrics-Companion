@@ -12,8 +12,24 @@ final class SettingsValues implements SettingsCatalog.Values {
         this.secondary = secondary;
     }
 
+    @Override public boolean secondary() { return secondary; }
+
     @Override public boolean enabled(String key) {
         switch (key) {
+            case AppPreferences.KEY_HIDE_NO_LYRIC_PLACEHOLDER:
+                return AppPreferences.hideNoLyricPlaceholder(context, secondary);
+            case AppPreferences.KEY_BOTTOM_SPECTRUM:
+                return !secondary && AppPreferences.bottomSpectrum(context);
+            case AppPreferences.KEY_ISLAND_SHOW_COVER:
+                return AppPreferences.islandShowCover(context, secondary);
+            case AppPreferences.KEY_SHOW_COVER:
+                return AppPreferences.showCover(context, secondary);
+            case AppPreferences.KEY_REFINED_RECTANGLE_COVER:
+                return AppPreferences.refinedRectangleCover(context, secondary);
+            case AppPreferences.KEY_ROUND_COVER:
+                return AppPreferences.roundCover(context, secondary);
+            case AppPreferences.KEY_REFINED_LYRIC_ROTATE:
+                return AppPreferences.refinedLyricRotate(context, secondary);
             case AppPreferences.KEY_SPECTRUM_ENABLED:
                 return AppPreferences.spectrumEnabled(context, secondary);
             case AppPreferences.KEY_ISLAND_AUTO_ROWS:

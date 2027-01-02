@@ -13,6 +13,8 @@ import java.util.EnumMap;
 /** One selected display object, one settings surface; no preference writes or duplicate switches. */
 final class DisplaySettingsHub extends LinearLayout {
     private final LinearLayout destinations;
+    private final EnumMap<DisplaySettingsRoute.Target, String> states =
+            new EnumMap<>(DisplaySettingsRoute.Target.class);
     private final LinearLayout details;
     private final EnumMap<DisplaySettingsRoute.Target, MaterialButton> buttons =
             new EnumMap<>(DisplaySettingsRoute.Target.class);
@@ -32,16 +34,16 @@ final class DisplaySettingsHub extends LinearLayout {
         details.setOrientation(VERTICAL);
         for (DisplaySettingsRoute.Target target : DisplaySettingsRoute.Target.values()) {
             MaterialButton button = new MaterialButton(context);
-            button.setText(target.title + "\n" + target.description);
+            button.setText(target.title);
             button.setTextSize(14);
             button.setAllCaps(false);
             button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-            button.setPadding(dp(14), dp(10), dp(14), dp(10));
+            button.setPadding(dp(6), dp(8), dp(6), dp(8));
             button.setMinWidth(0);
             button.setMinimumWidth(0);
-            button.setMinHeight(dp(80));
+            button.setMinHeight(dp(58));
             button.setCornerRadius(dp(16));
-            button.setStrokeWidth(dp(1));
+            button.setRippleColor(ColorStateList.valueOf(0x33FFFFFF));
             button.setOnClickListener(v -> select(target));
             buttons.put(target, button);
             LinearLayout page = new LinearLayout(context);
@@ -70,17 +72,36 @@ final class DisplaySettingsHub extends LinearLayout {
             pages.get(candidate).setVisibility(active ? VISIBLE : GONE);
             MaterialButton button = buttons.get(candidate);
             button.setSelected(active);
-            button.setTextColor(active ? 0xFF6EE7F2 : 0xFFD7E1EE);
-            button.setBackgroundTintList(ColorStateList.valueOf(active ? 0xFF123345 : 0xFF101E31));
-            button.setStrokeColor(ColorStateList.valueOf(active ? 0xFF429CA8 : 0xFF26374D));
+            button.setTextColor(active ? SettingsStyleHelper.COLOR_VALUE : SettingsStyleHelper.COLOR_TEXT_PRIMARY);
+            button.setBackgroundTintList(ColorStateList.valueOf(active
+                    ? SettingsStyleHelper.COLOR_SELECTED : SettingsStyleHelper.COLOR_CARD_BG));
         }
     }
 
     void setStatus(DisplaySettingsRoute.Target target, String status) {
         MaterialButton button = buttons.get(target);
-        String label = target.title + "\n" + status;
-        if (!label.contentEquals(button.getText())) button.setText(label);
-        button.setContentDescription(target.title + "，" + status + "，打开此显示对象的设置");
+        states.put(target, status);
+        String title = wide ? target.title : compactTitle(target);
+        String label = title + "\n" + status;
+        if (label.contentEquals(button.getText())) return;
+        android.text.SpannableString styled = new android.text.SpannableString(label);
+        int color = "已开启".equals(status) ? SettingsStyleHelper.COLOR_ON
+                : "待授权".equals(status) ? 0xFFFFBD67 : SettingsStyleHelper.COLOR_TEXT_SECONDARY;
+        styled.setSpan(new android.text.style.ForegroundColorSpan(color),
+                title.length() + 1, label.length(), 0);
+        styled.setSpan(new android.text.style.RelativeSizeSpan(.84f),
+                title.length() + 1, label.length(), 0);
+        button.setText(styled);
+        button.setContentDescription(target.title + "，" + status + "，" + target.description);
+    }
+
+    private String compactTitle(DisplaySettingsRoute.Target target) {
+        switch (target) {
+            case SECONDARY: return "副屏";
+            case TOP: return "顶部条";
+            case SPECTRUM: return "底部频谱";
+            default: return "主屏";
+        }
     }
 
     @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
@@ -106,18 +127,16 @@ final class DisplaySettingsHub extends LinearLayout {
         LayoutParams detailParams = wide ? new LayoutParams(0, -2, 1f) : new LayoutParams(-1, -2);
         detailParams.leftMargin = wide ? dp(16) : 0;
         details.setLayoutParams(detailParams);
-        LinearLayout row = null;
+        destinations.setOrientation(wide ? VERTICAL : HORIZONTAL);
         int index = 0;
         for (DisplaySettingsRoute.Target target : DisplaySettingsRoute.Target.values()) {
-            if (wide || index % 2 == 0) {
-                row = new LinearLayout(getContext());
-                row.setBaselineAligned(false);
-                destinations.addView(row, new LayoutParams(-1, -2));
-            }
-            LayoutParams params = new LayoutParams(0, -2, 1f);
-            if (!wide && index % 2 != 0) params.leftMargin = dp(8);
-            row.addView(buttons.get(target), params);
-            index++;
+            MaterialButton button = buttons.get(target);
+            button.setGravity(wide ? Gravity.START | Gravity.CENTER_VERTICAL : Gravity.CENTER);
+            button.setPadding(dp(wide ? 16 : 2), dp(8), dp(wide ? 16 : 2), dp(8));
+            LayoutParams params = wide ? new LayoutParams(-1, -2) : new LayoutParams(0, -2, 1f);
+            if (!wide && index++ > 0) params.leftMargin = dp(5);
+            destinations.addView(button, params);
+            if (states.containsKey(target)) setStatus(target, states.get(target));
         }
     }
 

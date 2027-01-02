@@ -24,7 +24,19 @@ final class ThemedSpinnerAdapter<T> extends ArrayAdapter<T> {
     }
 
     @Override public View getView(int position, View convertView, ViewGroup parent) {
-        return style((TextView) super.getView(position, convertView, parent), false);
+        TextView view = style((TextView) super.getView(position, convertView, parent), false);
+        if (parent != null && Boolean.TRUE.equals(parent.getTag(R.id.settings_choice))) {
+            // The dialog uses the system theme. The selected value sits on a dark settings card.
+            view.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+            view.setTextColor(SettingsStyleHelper.COLOR_TEXT_PRIMARY);
+            if (view instanceof android.widget.CheckedTextView) {
+                ((android.widget.CheckedTextView) view).setCheckMarkDrawable(null);
+            }
+            view.setCompoundDrawablePadding(dp(8));
+            view.setCompoundDrawablesWithIntrinsicBounds(null, null,
+                    new SettingsIcon(SettingsIcon.Symbol.CHOICE, SettingsStyleHelper.COLOR_VALUE, dp(17)), null);
+        }
+        return view;
     }
 
     @Override public View getDropDownView(int position, View convertView, ViewGroup parent) {

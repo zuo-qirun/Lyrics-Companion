@@ -4621,13 +4621,21 @@ final class LyricsPanelView extends View {
         paint.setAlpha(255);
     }
 
+    private boolean systemUsesLightColors() {
+        // The settings Activity forces dark controls. A preview should still resolve "auto"
+        // against the same application environment as the real overlay.
+        Configuration configuration = settingsPreview
+                ? getContext().getApplicationContext().getResources().getConfiguration()
+                : getResources().getConfiguration();
+        return (configuration.uiMode & Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES;
+    }
+
     private boolean refinedUsesLightColors() {
         if ("light".equals(refinedColorScheme)) return true;
         if ("dark".equals(refinedColorScheme)) return false;
         if ("light".equals(themeMode)) return true;
         if ("dark".equals(themeMode)) return false;
-        int mode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
-        return mode != Configuration.UI_MODE_NIGHT_YES;
+        return systemUsesLightColors();
     }
 
     /** Overlay lyrics only follow the Material light/dark choice when explicitly enabled. */
@@ -4643,8 +4651,7 @@ final class LyricsPanelView extends View {
         if ("dark".equals(environment)) return false;
         if ("light".equals(themeMode)) return true;
         if ("dark".equals(themeMode)) return false;
-        int mode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
-        return mode != Configuration.UI_MODE_NIGHT_YES;
+        return systemUsesLightColors();
     }
 
     private int topLyricOverrideColor() {

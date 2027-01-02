@@ -12,20 +12,17 @@ import android.widget.SeekBar;
 import android.widget.Spinner;
 import android.widget.TextView;
 
-import androidx.appcompat.app.AppCompatActivity;
-
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.materialswitch.MaterialSwitch;
-import com.google.android.material.shape.MaterialShapeDrawable;
 
 /** Per-screen controls for the lightweight and faithful Folia renderers. */
 @SuppressLint("SetTextI18n")
-public final class FoliaSettingsActivity extends AppCompatActivity {
+public final class FoliaSettingsActivity extends SettingsActivity {
     static final String EXTRA_SECONDARY = "secondary";
     private boolean secondary;
     private String style;
-    private LyricsPanelView preview;
+    private PanelPreview preview;
     private LinearLayout ringSettings;
 
     @Override protected void onCreate(Bundle state) {
@@ -53,10 +50,11 @@ public final class FoliaSettingsActivity extends AppCompatActivity {
         toolbar.setSubtitle("只影响这一屏的" + styleLabel);
         toolbar.setTitleTextColor(Color.WHITE);
         toolbar.setSubtitleTextColor(0xFFA9B6C8);
-        toolbar.setNavigationIcon(android.R.drawable.ic_menu_close_clear_cancel);
+        toolbar.setNavigationIcon(new SettingsIcon(SettingsIcon.Symbol.BACK, SettingsStyleHelper.COLOR_VALUE, dp(24)));
+        toolbar.setNavigationContentDescription("返回");
         toolbar.setNavigationOnClickListener(v -> finish());
         root.addView(toolbar, new LinearLayout.LayoutParams(-1, dp(70)));
-        preview = new LyricsPanelView(this, secondary);
+        preview = new PanelPreview(this, secondary);
         root.addView(preview, new LinearLayout.LayoutParams(-1, dp(230)));
 
         LinearLayout effects = card("效果与动画");
@@ -73,7 +71,7 @@ public final class FoliaSettingsActivity extends AppCompatActivity {
         pool.setOnClickListener(v -> selectRandomPool());
         effects.addView(pool, new LinearLayout.LayoutParams(-1, dp(48)));
         effects.addView(text("切歌时重新抽取，同一首歌内保持不变；多个效果时避免连续重复。全部 14 种均可参与，每个屏幕独立抽取。",
-                12, 0xFF8392A8, false));
+                12, 0xFFB2B4BF, false));
         seek(effects, "动画强度", AppPreferences.KEY_FOLIA_STRENGTH, 0, 100, 50, "%");
         choice(effects, "动画帧率", new String[]{"关闭动画", "24 fps", "30 fps", "60 fps"},
                 new String[]{"0", "24", "30", "60"},
@@ -88,7 +86,7 @@ public final class FoliaSettingsActivity extends AppCompatActivity {
         effects.addView(text(original
                 ? "独立 Canvas 还原版，使用原版镜头和动画。暂停冻结运动；无逐字数据时按本句时长估算。"
                 : "原生改编版，布局与光效可能与 Folia 原版不同。暂停冻结运动；无逐字数据时按本句时长估算。",
-                12, 0xFF8392A8, false));
+                12, 0xFFB2B4BF, false));
         addCard(root, effects);
 
         LinearLayout ring = card("回环轨道");
@@ -108,9 +106,9 @@ public final class FoliaSettingsActivity extends AppCompatActivity {
                 AppPreferences.displayBoolean(this, secondary, AppPreferences.KEY_FOLIA_SHOW_NEXT, true));
         seek(appearance, "底部下一句字号", AppPreferences.KEY_FOLIA_NEXT_SCALE, 50, 400, 100, "%");
         appearance.addView(text("底部优先显示已开启的翻译；没有翻译或关闭翻译时显示下一句。下一句字号独立于主歌词。",
-                12, 0xFF8392A8, false));
+                12, 0xFFB2B4BF, false));
         appearance.addView(text("14 种效果共用这一屏的" + styleLabel + "参数；主屏、副屏和两个版本分别保存。建议使用较大的悬浮窗或全屏。",
-                12, 0xFF8392A8, false));
+                12, 0xFFB2B4BF, false));
         MaterialButton display = new MaterialButton(this);
         display.setText("调整本屏" + styleLabel + "的尺寸与背景");
         display.setOnClickListener(v -> startActivity(new Intent(this, DisplaySettingsActivity.class)
@@ -135,7 +133,7 @@ public final class FoliaSettingsActivity extends AppCompatActivity {
             toggle(custom, "显示歌曲信息", AppPreferences.KEY_FOLIA_ORIGINAL_HEADER,
                     AppPreferences.displayBoolean(this, secondary, AppPreferences.KEY_FOLIA_ORIGINAL_HEADER, true));
             custom.addView(text("背景元素强度作用于莫奈花瓣与浮名纸面装饰；浮动幅度作用于流光/云阶的整行漂浮；逐字旋转只影响流光。",
-                    12, 0xFF8392A8, false));
+                    12, 0xFFB2B4BF, false));
             addCard(root, custom);
 
             LinearLayout background = card("背景模式");
@@ -149,20 +147,10 @@ public final class FoliaSettingsActivity extends AppCompatActivity {
                     });
             background.addView(text("通用为几何图形；隐现按封面色生成流体场；莫奈为柔焦画像；漫游为网点纸面；空为星场；嵌入需要网页地址，留空时保持纯色。"
                             + "“背景元素强度”会整体调节背景浓度；“无背景”保持原来的纯色底。",
-                    12, 0xFF8392A8, false));
+                    12, 0xFFB2B4BF, false));
             addCard(root, background);
         }
 
-        LinearLayout audio = card("真实律动");
-        toggle(audio, "跟随真实频谱", AppPreferences.KEY_SPECTRUM_ENABLED,
-                AppPreferences.spectrumEnabled(this, secondary));
-        toggle(audio, "启用真实音频采集", AppPreferences.KEY_COMPACT_USE_REAL_SPECTRUM,
-                AppPreferences.compactUseRealSpectrum(this, secondary));
-        audio.addView(text(original
-                ? "把真实音频频谱传入原版场景。需要在权限设置中授权录音，且 ROM 提供输出频谱；无信号时不伪造节拍。"
-                : "回环与心象使用真实低频驱动。需要在权限设置中授权录音，且 ROM 提供输出频谱；无信号时不伪造节拍。",
-                12, 0xFF8392A8, false));
-        addCard(root, audio);
         setContentView(scroll);
         CustomFontStore.applyToViewTree(this, root);
     }
@@ -242,10 +230,7 @@ public final class FoliaSettingsActivity extends AppCompatActivity {
     }
 
     private void toggle(LinearLayout parent, String title, String key, boolean value) {
-        MaterialSwitch toggle = new MaterialSwitch(this);
-        toggle.setText(title);
-        toggle.setTextColor(0xFFF1F5FA);
-        toggle.setTextSize(14);
+        MaterialSwitch toggle = SettingsStyleHelper.toggle(this, title, "");
         toggle.setChecked(value);
         toggle.setOnCheckedChangeListener((view, checked) -> {
             AppPreferences.putDisplayBoolean(this, secondary, key, checked);
@@ -257,7 +242,7 @@ public final class FoliaSettingsActivity extends AppCompatActivity {
     private void choice(LinearLayout parent, String title, String[] labels, String[] values,
                         String selected, StringConsumer consumer) {
         parent.addView(text(title, 14, 0xFFD7E1EE, false));
-        Spinner picker = new Spinner(this, Spinner.MODE_DIALOG);
+        Spinner picker = SettingsStyleHelper.choice(this);
         picker.setAdapter(new ThemedSpinnerAdapter<>(this, labels));
         int selection = 0;
         for (int i = 0; i < values.length; i++) if (values[i].equals(selected)) selection = i;
@@ -271,19 +256,11 @@ public final class FoliaSettingsActivity extends AppCompatActivity {
             }
             @Override public void onNothingSelected(AdapterView<?> parentView) { }
         });
-        parent.addView(picker, new LinearLayout.LayoutParams(-1, dp(52)));
+        parent.addView(picker, new LinearLayout.LayoutParams(-1, -2));
     }
 
     private LinearLayout card(String title) {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(15), dp(14), dp(15), dp(15));
-        MaterialShapeDrawable surface = new MaterialShapeDrawable();
-        surface.setFillColor(android.content.res.ColorStateList.valueOf(SettingsStyleHelper.COLOR_CARD_BG));
-        surface.setCornerSize(dp(20));
-        card.setBackground(surface);
-        card.addView(text(title, 13, 0xFF6EE7F2, true));
-        return card;
+        return SettingsStyleHelper.createCard(this, title);
     }
 
     private void addCard(LinearLayout root, LinearLayout card) {

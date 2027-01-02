@@ -19,7 +19,6 @@ import androidx.activity.OnBackPressedCallback;
 
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.button.MaterialButton;
-import com.google.android.material.materialswitch.MaterialSwitch;
 
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -28,11 +27,11 @@ import java.util.List;
 /** Fixed scope header, common controls, category detail pages and indexed search. */
 @android.annotation.SuppressLint("SetTextI18n")
 final class SettingsNavigator {
+    static final String EXTRA_CATEGORY = "settings_category";
     static final String EXTRA_QUERY = "settings_query";
     private static final String STATE_CATEGORY = "settings_category";
     private static final String STATE_QUERY = "settings_query";
     private static final String STATE_SCROLL = "settings_scroll";
-    private static final String VALUE_TAG = "settings_value";
     final LinearLayout content;
     final LinearLayout layout;
     final MaterialToolbar toolbar;
@@ -43,12 +42,14 @@ final class SettingsNavigator {
     private final ScrollView scroll;
     private final EditText search;
     private final LinearLayout links;
+    private final android.widget.HorizontalScrollView tabStrip;
+    private final LinearLayout tabItems;
+    private final TextView clear;
+    private final LinearLayout tabBar;
     private final LinearLayout results;
     private final List<Section> sections = new ArrayList<>();
     private final List<Row> rows = new ArrayList<>();
     private final List<SearchLink> searchLinks = new ArrayList<>();
-    private final EnumMap<SettingsCatalog.Category, MaterialButton> categoryButtons =
-            new EnumMap<>(SettingsCatalog.Category.class);
     private SettingsCatalog.Category selected = SettingsCatalog.Category.COMMON;
     private View highlighted;
     private View preview;
@@ -66,17 +67,17 @@ final class SettingsNavigator {
         this.style = style;
         this.values = values;
         layout = vertical();
-        layout.setBackgroundColor(0xFF07111F);
+        layout.setBackgroundColor(0xFF101114);
         if (android.os.Build.VERSION.SDK_INT >= 21) {
-            activity.getWindow().setStatusBarColor(0xFF07111F);
-            activity.getWindow().setNavigationBarColor(0xFF07111F);
+            activity.getWindow().setStatusBarColor(0xFF101114);
+            activity.getWindow().setNavigationBarColor(0xFF101114);
         }
         toolbar = new MaterialToolbar(activity);
         toolbar.setTitle(title);
         toolbar.setSubtitle(scope);
         toolbar.setTitleTextColor(0xFFF1F5FA);
         toolbar.setSubtitleTextColor(0xFFA9B6C8);
-        toolbar.setNavigationIcon(android.R.drawable.ic_menu_revert);
+        toolbar.setNavigationIcon(new SettingsIcon(SettingsIcon.Symbol.BACK, SettingsStyleHelper.COLOR_VALUE, dp(24)));
         toolbar.setNavigationContentDescription("返回");
         toolbar.setNavigationOnClickListener(v -> { if (!back()) activity.finish(); });
         activity.getOnBackPressedDispatcher().addCallback(activity, new OnBackPressedCallback(true) {
@@ -91,13 +92,48 @@ final class SettingsNavigator {
         search.setSingleLine(true);
         search.setTextSize(15);
         search.setTextColor(0xFFF1F5FA);
-        search.setHintTextColor(0xFF91A1B7);
-        search.setHint("搜索设置，如透明度、封面、换行");
+        search.setHintTextColor(0xFFB2B4BF);
+        search.setHint("搜索设置");
+        search.setBackgroundColor(0);
+        search.setCompoundDrawablesWithIntrinsicBounds(
+                new SettingsIcon(SettingsIcon.Symbol.SEARCH, 0xFFB2B4BF, dp(20)), null, null, null);
+        search.setCompoundDrawablePadding(dp(9));
         search.setContentDescription("搜索设置");
         search.setPadding(dp(16), 0, dp(16), 0);
-        LinearLayout.LayoutParams searchParams = new LinearLayout.LayoutParams(-1, dp(48));
-        searchParams.setMargins(dp(16), dp(8), dp(16), dp(4));
-        layout.addView(search, searchParams);
+        LinearLayout searchBox = new LinearLayout(activity);
+        searchBox.setGravity(Gravity.CENTER_VERTICAL);
+        searchBox.setBackground(SettingsStyleHelper.fill(activity, SettingsStyleHelper.COLOR_CARD_BG, 14));
+        searchBox.addView(search, new LinearLayout.LayoutParams(0, -2, 1f));
+        clear = label("", 14, SettingsStyleHelper.COLOR_VALUE);
+        clear.setContentDescription("清空搜索");
+        clear.setCompoundDrawablesWithIntrinsicBounds(
+                new SettingsIcon(SettingsIcon.Symbol.CLOSE, 0xFFB2B4BF, dp(20)), null, null, null);
+        clear.setPadding(dp(14), 0, 0, 0);
+        SettingsStyleHelper.touch(clear, 14);
+        clear.setOnClickListener(v -> { search.setText(""); hideKeyboard(); revealSelectedTab(); });
+        searchBox.addView(clear, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        LinearLayout.LayoutParams searchParams = new LinearLayout.LayoutParams(-1, -2);
+        searchBox.setMinimumHeight(dp(48));
+        searchParams.setMargins(dp(16), dp(4), dp(16), dp(4));
+        layout.addView(searchBox, searchParams);
+        tabBar = new LinearLayout(activity);
+        tabBar.setGravity(Gravity.CENTER_VERTICAL);
+        tabStrip = new android.widget.HorizontalScrollView(activity);
+        tabStrip.setHorizontalScrollBarEnabled(false);
+        tabStrip.setHorizontalFadingEdgeEnabled(true);
+        tabStrip.setFadingEdgeLength(dp(14));
+        tabItems = new LinearLayout(activity);
+        tabItems.setId(R.id.settings_tabs);
+        tabItems.setPadding(dp(12), 0, dp(8), 0);
+        tabStrip.addView(tabItems);
+        tabBar.addView(tabStrip, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView all = label("分类", 14, SettingsStyleHelper.COLOR_VALUE);
+        all.setContentDescription("所有分类");
+        all.setGravity(Gravity.CENTER);
+        SettingsStyleHelper.touch(all, 12);
+        all.setOnClickListener(v -> chooseCategory());
+        tabBar.addView(all, new LinearLayout.LayoutParams(dp(60), dp(48)));
+        layout.addView(tabBar, new LinearLayout.LayoutParams(-1, -2));
         scroll = new ScrollView(activity);
         scroll.setFillViewport(true);
         content = vertical();
@@ -107,10 +143,14 @@ final class SettingsNavigator {
         results = vertical();
         results.setVisibility(View.GONE);
         content.addView(results);
-        links = vertical();
+        links = new SettingsStyleHelper.Group(activity, 16);
+        links.setPadding(dp(16), 0, dp(16), 0);
         search.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { refresh(); }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                refresh();
+                scroll.scrollTo(0, 0);
+            }
             @Override public void afterTextChanged(Editable editable) { }
         });
         // Do not pop the keyboard when opening a settings page.
@@ -139,29 +179,12 @@ final class SettingsNavigator {
         LinearLayout controls = vertical();
         body.addView(controls, wideEditor ? new LinearLayout.LayoutParams(0, -1, 1f)
                 : new LinearLayout.LayoutParams(-1, 0, 1f));
-        android.widget.HorizontalScrollView strip = new android.widget.HorizontalScrollView(activity);
-        LinearLayout items = new LinearLayout(activity);
-        items.setPadding(dp(12), 0, dp(12), 0);
-        strip.addView(items);
-        controls.addView(strip, new LinearLayout.LayoutParams(-1, dp(52)));
+        layout.removeView(tabBar);
+        controls.addView(tabBar, new LinearLayout.LayoutParams(-1, -2));
         controls.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
-        for (SettingsCatalog.Category category : SettingsCatalog.Category.values()) {
-            MaterialButton tab = button(category.title);
-            tab.setTextSize(13);
-            tab.setGravity(Gravity.CENTER);
-            tab.setPadding(dp(14), 0, dp(14), 0);
-            tab.setSingleLine(true);
-            tab.setOnClickListener(v -> {
-                search.setText("");
-                hideKeyboard();
-                show(category);
-            });
-            tabs.put(category, tab);
-            items.addView(tab, new LinearLayout.LayoutParams(-2, dp(48)));
-        }
         android.view.MenuItem toggle = toolbar.getMenu().add("预览");
         toggle.setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_IF_ROOM);
-        previewToggle = label("预览", 14, 0xFF6EE7F2);
+        previewToggle = label("预览", 14, 0xFF74B9FF);
         previewToggle.setPadding(dp(12), 0, dp(12), 0);
         previewToggle.setGravity(Gravity.CENTER);
         previewToggle.setMinHeight(dp(48));
@@ -174,7 +197,6 @@ final class SettingsNavigator {
     }
 
     void addSection(LinearLayout card, SettingsCatalog.Category category, String label) {
-        SettingsSurface.apply(card);
         sections.add(new Section(card, category, label));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
         params.topMargin = dp(14);
@@ -182,19 +204,8 @@ final class SettingsNavigator {
     }
 
     LinearLayout row(LinearLayout parent, String key, String label) {
-        // 已有行后插入 1dp 分隔线，让相邻设置项之间有清晰边界
-        if (parent.getChildCount() > 0
-                && parent.getChildAt(parent.getChildCount() - 1) instanceof LinearLayout) {
-            View divider = new View(activity);
-            divider.setBackgroundColor(0xFF1A2D42);
-            LinearLayout.LayoutParams divParams = new LinearLayout.LayoutParams(
-                    -1, Math.max(1, Math.round(activity.getResources().getDisplayMetrics().density)));
-            divParams.topMargin = dp(2);
-            divParams.bottomMargin = dp(2);
-            parent.addView(divider, divParams);
-        }
         LinearLayout row = vertical();
-        row.setPadding(0, dp(10), 0, dp(6));
+        row.setPadding(0, dp(5), 0, dp(5));
         row.setContentDescription(label + "，" + SettingsCatalog.scope(key));
         parent.addView(row, new LinearLayout.LayoutParams(-1, -2));
         rows.add(new Row(key, label, row));
@@ -202,70 +213,70 @@ final class SettingsNavigator {
     }
 
     void scopeNote(LinearLayout row, String key) {
-        TextView note = label(SettingsCatalog.scope(key), 11, 0xFF91A1B7);
-        note.setPadding(0, dp(3), 0, 0);
+        String scope = SettingsCatalog.scope(key);
+        if (scope.equals("本屏 · 当前样式")) return;
+        TextView note = label(scope, 12, 0xFFB2B4BF);
+        note.setPadding(0, 0, 0, dp(3));
         row.addView(note);
     }
 
-    void value(TextView value) { value.setTag(VALUE_TAG); }
-
     void addLink(String label, String summary, Runnable action) {
         searchLinks.add(new SearchLink(label, summary, action));
-        MaterialButton button = button(label + "  ›\n" + summary);
-        button.setOnClickListener(v -> action.run());
-        links.addView(button, linkParams());
+        links.addView(new SettingsRow(activity, label, summary, action));
+    }
+
+    private void chooseCategory() {
+        List<SettingsCatalog.Category> list = new ArrayList<>(tabs.keySet());
+        String[] labels = new String[list.size()];
+        for (int i = 0; i < labels.length; i++) labels[i] = list.get(i).title;
+        new com.google.android.material.dialog.MaterialAlertDialogBuilder(activity)
+                .setTitle("选择分类")
+                .setSingleChoiceItems(labels, list.indexOf(selected), (dialog, index) -> {
+                    dialog.dismiss();
+                    show(list.get(index));
+                }).show();
     }
 
     void finish(Bundle state) {
-        if (preview == null) arrangeCommonControls();
         if (state != null) collapsed = state.getBoolean(STATE_COLLAPSED, collapsed);
         for (SettingsCatalog.Category category : SettingsCatalog.Category.values()) {
-            if (category == SettingsCatalog.Category.COMMON || !hasCategory(category)) continue;
-            MaterialButton button = button(category.title);
-            button.setOnClickListener(v -> show(category));
-            categoryButtons.put(category, button);
-            links.addView(button, linkParams());
+            if (!hasCategory(category)) continue;
+            MaterialButton tab = SettingsStyleHelper.button(activity, category.title, false);
+            tab.setTextSize(14);
+            tab.setSingleLine(true);
+            tab.setOnClickListener(v -> show(category));
+            tabs.put(category, tab);
+            tabItems.addView(tab, new LinearLayout.LayoutParams(-2, -2));
         }
-        content.addView(links);
+        content.addView(links, linkParams());
         if (state != null) {
             try { selected = SettingsCatalog.Category.valueOf(state.getString(STATE_CATEGORY, "COMMON")); }
             catch (IllegalArgumentException ignored) { selected = SettingsCatalog.Category.COMMON; }
             search.setText(state.getString(STATE_QUERY, ""));
             int y = state.getInt(STATE_SCROLL, 0);
             scroll.post(() -> scroll.scrollTo(0, y));
+        } else if (activity.getIntent().hasExtra(EXTRA_CATEGORY)) {
+            String initial = activity.getIntent().getStringExtra(EXTRA_CATEGORY);
+            for (SettingsCatalog.Category category : SettingsCatalog.Category.values()) {
+                if (category.name().equals(initial) && hasCategory(category)) selected = category;
+            }
         } else if (activity.getIntent().hasExtra(EXTRA_QUERY)) {
             search.setText(activity.getIntent().getStringExtra(EXTRA_QUERY));
         }
+        if (!hasCategory(selected)) selected = SettingsCatalog.Category.COMMON;
         refresh();
         activity.setContentView(layout);
+        revealSelectedTab();
         CustomFontStore.applyToViewTree(activity, layout);
     }
 
-    private void arrangeCommonControls() {
-        float widthDp = activity.getResources().getDisplayMetrics().widthPixels
-                / activity.getResources().getDisplayMetrics().density;
-        if (widthDp < 600) return;
-        for (Section section : sections) {
-            if (section.category != SettingsCatalog.Category.COMMON) continue;
-            List<Row> directRows = new ArrayList<>();
-            for (Row row : rows) if (row.view.getParent() == section.view) directRows.add(row);
-            if (directRows.size() < 4) continue;
-            int index = section.view.indexOfChild(directRows.get(0).view);
-            LinearLayout columns = new LinearLayout(activity);
-            columns.setBaselineAligned(false);
-            LinearLayout left = vertical();
-            LinearLayout right = vertical();
-            columns.addView(left, new LinearLayout.LayoutParams(0, -2, 1f));
-            LinearLayout.LayoutParams rightParams = new LinearLayout.LayoutParams(0, -2, 1f);
-            rightParams.leftMargin = dp(20);
-            columns.addView(right, rightParams);
-            for (int i = 0; i < directRows.size(); i++) {
-                View row = directRows.get(i).view;
-                section.view.removeView(row);
-                (i < (directRows.size() + 1) / 2 ? left : right).addView(row);
-            }
-            section.view.addView(columns, index);
-        }
+    private void revealSelectedTab() {
+        tabStrip.post(() -> {
+            View tab = tabs.get(selected);
+            if (tab == null) return;
+            int center = tab.getLeft() + (tab.getWidth() - tabStrip.getWidth()) / 2;
+            tabStrip.scrollTo(Math.max(0, center), 0);
+        });
     }
 
     void save(Bundle state) {
@@ -276,7 +287,9 @@ final class SettingsNavigator {
     }
 
     boolean back() {
-        if (search.length() > 0) { search.setText(""); hideKeyboard(); return true; }
+        if (search.length() > 0) { search.setText(""); hideKeyboard(); revealSelectedTab(); return true; }
+        if (activity.getIntent().getStringExtra(EXTRA_CATEGORY) != null
+                && selected.name().equals(activity.getIntent().getStringExtra(EXTRA_CATEGORY))) return false;
         if (selected != SettingsCatalog.Category.COMMON) { show(SettingsCatalog.Category.COMMON); return true; }
         return false;
     }
@@ -289,26 +302,25 @@ final class SettingsNavigator {
             preview.setVisibility(collapsed || (searching && !wideEditor) ? View.GONE : View.VISIBLE);
             previewToggle.setVisibility(searching && !wideEditor ? View.GONE : View.VISIBLE);
             previewToggle.setText(collapsed ? "展开预览" : "收起预览");
-            for (SettingsCatalog.Category category : tabs.keySet()) {
-                MaterialButton tab = tabs.get(category);
-                tab.setVisibility(hasCategory(category) ? View.VISIBLE : View.GONE);
-                boolean active = !searching && category == selected;
-                tab.setSelected(active);
-                tab.setTextColor(active ? 0xFF07111F : 0xFFC7D6E9);
-                tab.setBackgroundTintList(android.content.res.ColorStateList.valueOf(
-                        active ? 0xFF6EE7F2 : 0x00000000));
-            }
+        }
+        clear.setVisibility(search.length() == 0 ? View.GONE : View.VISIBLE);
+        tabBar.setVisibility(!searching && tabs.size() > 1 ? View.VISIBLE : View.GONE);
+        for (SettingsCatalog.Category category : tabs.keySet()) {
+            MaterialButton tab = tabs.get(category);
+            boolean active = category == selected;
+            tab.setSelected(active);
+            tab.setTextColor(active ? SettingsStyleHelper.COLOR_VALUE : 0xFFB2B4BF);
+            tab.setBackgroundTintList(android.content.res.ColorStateList.valueOf(
+                    active ? SettingsStyleHelper.COLOR_SELECTED : 0));
         }
         toolbar.setTitle(searching ? "搜索设置" : selected == SettingsCatalog.Category.COMMON
                 ? title : selected.title);
         for (Section section : sections) {
             section.view.setVisibility(!searching && section.category == selected ? View.VISIBLE : View.GONE);
         }
-        links.setVisibility(!searching && selected == SettingsCatalog.Category.COMMON ? View.VISIBLE : View.GONE);
+        links.setVisibility(!searching && selected == SettingsCatalog.Category.COMMON
+                && links.getChildCount() > 0 ? View.VISIBLE : View.GONE);
         results.setVisibility(searching ? View.VISIBLE : View.GONE);
-        for (SettingsCatalog.Category category : categoryButtons.keySet()) {
-            categoryButtons.get(category).setText(category.title + "  ›\n" + summary(category));
-        }
         if (searching) showResults(query);
     }
 
@@ -317,7 +329,8 @@ final class SettingsNavigator {
         int count = 0;
         for (Row row : rows) {
             Section section = section(row.view);
-            if (section == null || !SettingsCatalog.matches(row.title + " " + choiceLabels(row.view), section.category.title, query)) continue;
+            if (section == null || !SettingsCatalog.matches(row.title + " " + choiceLabels(row.view),
+                    section.category.title + " " + section.title, query)) continue;
             count++;
             String reason = reason(row);
             MaterialButton result = button(row.title + "\n" + section.category.title + " · "
@@ -358,37 +371,6 @@ final class SettingsNavigator {
         return SettingsCatalog.unavailableReason(row.key, style, values);
     }
 
-    private String summary(SettingsCatalog.Category category) {
-        StringBuilder summary = new StringBuilder();
-        int count = 0;
-        for (Row row : rows) {
-            Section section = section(row.view);
-            if (section == null || section.category != category || !reason(row).isEmpty()) continue;
-            if (count++ >= 2) break;
-            if (summary.length() > 0) summary.append(" · ");
-            String value = currentValue(row.view);
-            summary.append(row.title).append(value.isEmpty() ? "" : " " + value);
-        }
-        return summary.length() == 0 ? "查看详细选项" : summary.toString();
-    }
-
-    private String currentValue(View view) {
-        if (view instanceof MaterialSwitch) return ((MaterialSwitch) view).isChecked() ? "开" : "关";
-        if (view instanceof Spinner) {
-            Object item = ((Spinner) view).getSelectedItem();
-            return item == null ? "" : item.toString();
-        }
-        if (view instanceof TextView && VALUE_TAG.equals(view.getTag())) return ((TextView) view).getText().toString();
-        if (view instanceof ViewGroup) {
-            ViewGroup group = (ViewGroup) view;
-            for (int i = 0; i < group.getChildCount(); i++) {
-                String value = currentValue(group.getChildAt(i));
-                if (!value.isEmpty()) return value;
-            }
-        }
-        return "";
-    }
-
     private String choiceLabels(View view) {
         StringBuilder labels = new StringBuilder();
         if (view instanceof Spinner) {
@@ -415,7 +397,9 @@ final class SettingsNavigator {
     }
 
     private void show(SettingsCatalog.Category category) {
+        hideKeyboard();
         selected = category;
+        revealSelectedTab();
         if (highlighted != null) { highlighted.setBackgroundColor(android.graphics.Color.TRANSPARENT); highlighted = null; }
         refresh();
         scroll.scrollTo(0, 0);
@@ -430,16 +414,14 @@ final class SettingsNavigator {
     private MaterialButton button(String text) {
         MaterialButton button = new MaterialButton(activity);
         button.setText(text);
-        button.setTextSize(14);
+        button.setTextSize(15);
         button.setTextColor(0xFFF1F5FA);
         button.setAllCaps(false);
-        button.setMaxLines(3);
-        button.setEllipsize(android.text.TextUtils.TruncateAt.END);
         button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         button.setMinHeight(dp(64));
         button.setPadding(dp(16), dp(10), dp(16), dp(10));
         button.setCornerRadius(dp(16));
-        button.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF101E31));
+        button.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF1D1E22));
         return button;
     }
 

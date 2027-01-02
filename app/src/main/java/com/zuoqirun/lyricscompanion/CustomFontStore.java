@@ -188,7 +188,8 @@ final class CustomFontStore {
             ViewGroup group = (ViewGroup) view;
             if (uiScale > 100 && group instanceof LinearLayout
                     && ((LinearLayout) group).getOrientation() == LinearLayout.HORIZONTAL
-                    && group.getId() != R.id.main_navigation && group.getChildCount() > 1) {
+                    && group.getId() != R.id.main_navigation && group.getId() != R.id.settings_tabs
+                    && group.getChildCount() > 1) {
                 boolean buttonsOnly = true;
                 for (int i = 0; i < group.getChildCount(); i++) buttonsOnly &= group.getChildAt(i) instanceof Button;
                 if (buttonsOnly) {
